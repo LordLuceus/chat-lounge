@@ -26,6 +26,60 @@ export type FileEditResult =
 export const CREATE_FILE_PART_TYPE = "tool-createFile";
 export const EDIT_FILE_PART_TYPE = "tool-editFile";
 
+/** A text file the user attached to a message; a data part holding its content. */
+export const ATTACHED_FILE_PART_TYPE = "data-attachment";
+
+/**
+ * Text attachments travel inside the message, which is sent to the server
+ * with the whole conversation on every request, so they are kept small.
+ */
+export const MAX_TEXT_ATTACHMENT_BYTES = 256 * 1024;
+
+/** File picker filter for text attachments (anything that decodes as text is accepted). */
+export const TEXT_FILE_ACCEPT =
+  "text/*,application/json,application/xml,application/yaml,.md,.markdown,.txt,.csv,.tsv,.json,.jsonl,.xml,.yaml,.yml,.toml,.ini,.env,.log,.html,.css,.svg,.js,.mjs,.cjs,.ts,.jsx,.tsx,.svelte,.vue,.py,.rb,.go,.rs,.java,.kt,.swift,.c,.h,.cpp,.hpp,.cs,.php,.sh,.sql,.tex";
+
+/**
+ * Decodes an uploaded file as UTF-8 text. Returns null when it isn't text
+ * (invalid UTF-8 or NUL bytes), which is how binary files are turned away.
+ */
+export function decodeTextFile(bytes: ArrayBuffer | Uint8Array): string | null {
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return text.includes("\u0000") ? null : text;
+  } catch {
+    return null;
+  }
+}
+
+/** Builds the message part for a text file the user attaches. */
+export function createAttachedFilePart(filename: string, content: string) {
+  return {
+    type: ATTACHED_FILE_PART_TYPE,
+    data: { filename: sanitizeFilename(filename), content }
+  } as const;
+}
+
+/** Returns the text file a user attached in this part, or null for any other part. */
+export function getAttachedFile(part: { type: string }): CreatedFile | null {
+  if (part.type !== ATTACHED_FILE_PART_TYPE) return null;
+
+  const { data } = part as { data?: { filename?: unknown; content?: unknown } };
+  if (typeof data?.content !== "string" || !data.content) return null;
+
+  return {
+    filename: sanitizeFilename(data.filename),
+    content: data.content,
+    status: "ready",
+    edited: false
+  };
+}
+
+/** An attached file as the model reads it: the content, labelled with its name. */
+export function formatAttachedFileForModel(file: { filename: string; content: string }): string {
+  return `<attached_file name="${file.filename}">\n${file.content}\n</attached_file>`;
+}
+
 /** True for the parts of the tools that produce a file. */
 export function isFilePartType(type: string): boolean {
   return type === CREATE_FILE_PART_TYPE || type === EDIT_FILE_PART_TYPE;
@@ -163,8 +217,10 @@ export function getCreatedFile(part: UIMessagePart<UIDataTypes, UITools>): Creat
 }
 
 /**
- * The latest content of every file in a conversation, keyed by filename.
- * Later versions replace earlier ones, so this is what an edit applies to.
+ * The latest content of every file in a conversation, keyed by filename:
+ * files the model created or edited and text files the user attached. Later
+ * versions replace earlier ones, so this is what an edit applies to, and a
+ * user who attaches their own revision of a file makes it the current one.
  */
 export function collectFiles(
   messages: Array<{ parts?: Array<UIMessagePart<UIDataTypes, UITools>> }>
@@ -172,7 +228,7 @@ export function collectFiles(
   const files = new Map<string, string>();
   for (const message of messages) {
     for (const part of message.parts ?? []) {
-      const file = getCreatedFile(part);
+      const file = getCreatedFile(part) ?? getAttachedFile(part);
       if (file?.status === "ready") files.set(file.filename, file.content);
     }
   }

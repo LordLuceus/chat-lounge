@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   applyFileEdits,
   collectFiles,
+  createAttachedFilePart,
+  decodeTextFile,
+  formatAttachedFileForModel,
+  getAttachedFile,
   getCreatedFile,
   getFileMediaType,
   isCreatingFile,
@@ -201,5 +205,70 @@ describe("collectFiles", () => {
       ["a.md", "A2"],
       ["b.md", "B1"]
     ]);
+  });
+
+  it("includes files the user attached, which replace earlier versions", () => {
+    const files = collectFiles([
+      {
+        parts: [
+          part({
+            state: "output-available",
+            input: { filename: "spec.md", content: "AI version" },
+            output: { success: true }
+          })
+        ]
+      },
+      {
+        parts: [
+          createAttachedFilePart("spec.md", "My version"),
+          createAttachedFilePart("data.csv", "a,b")
+        ] as never
+      }
+    ]);
+    expect([...files]).toEqual([
+      ["spec.md", "My version"],
+      ["data.csv", "a,b"]
+    ]);
+  });
+});
+
+describe("text attachments", () => {
+  it("decodes UTF-8 text and turns binary files away", () => {
+    const bytes = (...values: number[]) => new Uint8Array(values);
+    expect(decodeTextFile(new TextEncoder().encode("héllo\n"))).toBe("héllo\n");
+    // A leading byte order mark is dropped.
+    expect(decodeTextFile(bytes(0xef, 0xbb, 0xbf, 0x68, 0x69))).toBe("hi");
+    // PNG signature: not valid UTF-8.
+    expect(decodeTextFile(bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))).toBeNull();
+    // Valid UTF-8, but NUL bytes mean binary.
+    expect(decodeTextFile(bytes(0x61, 0x00, 0x62))).toBeNull();
+  });
+
+  it("round-trips a part and sanitises its filename", () => {
+    const attached = createAttachedFilePart("../my notes.md", "# Notes");
+    expect(attached).toEqual({
+      type: "data-attachment",
+      data: { filename: "my notes.md", content: "# Notes" }
+    });
+    expect(getAttachedFile(attached)).toEqual({
+      filename: "my notes.md",
+      content: "# Notes",
+      status: "ready",
+      edited: false
+    });
+  });
+
+  it("ignores other parts and malformed attachments", () => {
+    expect(getAttachedFile({ type: "text" })).toBeNull();
+    expect(getAttachedFile({ type: "data-attachment" })).toBeNull();
+    expect(
+      getAttachedFile({ type: "data-attachment", data: { filename: "a.md", content: 5 } } as never)
+    ).toBeNull();
+  });
+
+  it("labels the file for the model", () => {
+    expect(formatAttachedFileForModel({ filename: "a.md", content: "# A" })).toBe(
+      '<attached_file name="a.md">\n# A\n</attached_file>'
+    );
   });
 });

@@ -204,7 +204,38 @@ describe("AIService.run", () => {
     // The same tools convert the history, so stored edits reach the model as
     // a confirmation rather than the whole file.
     const { convertToModelMessages } = await import("ai");
-    expect(vi.mocked(convertToModelMessages).mock.lastCall?.[1]).toEqual({ tools: options.tools });
+    expect(vi.mocked(convertToModelMessages).mock.lastCall?.[1]).toMatchObject({
+      tools: options.tools
+    });
+  });
+
+  it("sends attached text files to the model as text and makes them editable", async () => {
+    const attached = {
+      id: "u1",
+      role: "user",
+      parts: [
+        { type: "data-attachment", data: { filename: "notes.md", content: "# Notes" } },
+        { type: "text", text: "Tidy this up" }
+      ]
+    } as never;
+    await new AIService("openai" as never, "key").run([attached], MODEL, "user_1");
+
+    const { convertToModelMessages } = await import("ai");
+    const { convertDataPart } = vi.mocked(convertToModelMessages).mock.lastCall![1]!;
+    expect(
+      convertDataPart!({
+        type: "data-attachment",
+        data: { filename: "notes.md", content: "# Notes" }
+      } as never)
+    ).toEqual({ type: "text", text: '<attached_file name="notes.md">\n# Notes\n</attached_file>' });
+    expect(convertDataPart!({ type: "data-other", data: {} } as never)).toBeUndefined();
+
+    expect(
+      await lastCall().options.tools.editFile.execute(
+        { filename: "notes.md", edits: [{ oldText: "Notes", newText: "Tidy notes" }] },
+        { toolCallId: "e1", messages: [] }
+      )
+    ).toMatchObject({ success: true, content: "# Tidy notes" });
   });
 
   it("offers the image tool and its guidelines when an image model is available", async () => {

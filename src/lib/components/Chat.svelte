@@ -9,7 +9,15 @@
   import { Button } from "$lib/components/ui/button";
   import { Textarea } from "$lib/components/ui/textarea";
   import { Toggle } from "$lib/components/ui/toggle";
-  import { formatMessageContent, getMessageSiblings } from "$lib/helpers";
+  import {
+    createAttachedFilePart,
+    decodeTextFile,
+    formatMessageContent,
+    getMessageSiblings,
+    MAX_TEXT_ATTACHMENT_BYTES,
+    sanitizeFilename,
+    TEXT_FILE_ACCEPT
+  } from "$lib/helpers";
   import type { ApiKeyMap } from "$lib/helpers/api-key-utils";
   import type { ConversationWithMessageMap } from "$lib/server/conversations-service";
   import {
@@ -137,6 +145,8 @@
     url: string; // 24h presigned URL for AI
     filename: string;
     uploading?: boolean;
+    /** Set for text files, which are sent inside the message, not uploaded. */
+    content?: string;
   }
   let attachedFiles = $state<AttachedFile[]>([]);
   let fileInputRef: HTMLInputElement | null = $state(null);
@@ -316,17 +326,56 @@
     }
   });
 
+  // Text files are sent as text, so every model takes them; images and
+  // videos depend on the model.
+  const acceptsImages = $derived(selectedModel()?.supportsImages !== false);
+  const acceptsVideo = $derived(selectedModel()?.supportsVideo === true);
+
   const acceptedFileTypes = $derived(
-    selectedModel()?.supportsVideo ? `${IMAGE_TYPES},${VIDEO_TYPES}` : IMAGE_TYPES
+    [acceptsImages && IMAGE_TYPES, acceptsVideo && VIDEO_TYPES, TEXT_FILE_ACCEPT]
+      .filter(Boolean)
+      .join(",")
   );
 
   const attachLabel = $derived(
-    selectedModel()?.supportsVideo && selectedModel()?.supportsImages !== false
-      ? "Attach images or videos"
-      : selectedModel()?.supportsVideo
-        ? "Attach videos"
-        : "Attach images"
+    acceptsImages && acceptsVideo
+      ? "Attach images, videos or text files"
+      : acceptsVideo
+        ? "Attach videos or text files"
+        : acceptsImages
+          ? "Attach images or text files"
+          : "Attach text files"
   );
+
+  // Text files are read here and sent inside the message, so there is no
+  // upload; anything that isn't valid text is turned away.
+  async function attachTextFile(file: File) {
+    if (file.size > MAX_TEXT_ATTACHMENT_BYTES) {
+      toast.error(`${file.name} exceeds the ${MAX_TEXT_ATTACHMENT_BYTES / 1024}KB text file limit`);
+      return;
+    }
+
+    const content = decodeTextFile(await file.arrayBuffer());
+    if (content === null) {
+      toast.error(`${file.name} isn't an image, video or text file`);
+      return;
+    }
+    if (!content.trim()) {
+      toast.error(`${file.name} is empty`);
+      return;
+    }
+
+    attachedFiles.push({
+      id: crypto.randomUUID(),
+      mediaType: "text/plain",
+      dataUrl: "",
+      key: "",
+      url: "",
+      filename: sanitizeFilename(file.name),
+      content
+    });
+    uploadStatus = `${file.name} attached`;
+  }
 
   // Videos upload straight to R2 via a presigned PUT URL, bypassing the app
   // server's body size limit. Images keep the base64 path through /api/upload.
@@ -395,6 +444,16 @@
           continue;
         }
         uploadVideo(file);
+        continue;
+      }
+
+      if (!file.type.startsWith("image/")) {
+        attachTextFile(file);
+        continue;
+      }
+
+      if (!acceptsImages) {
+        toast.error(`${selectedModel()?.name ?? "This model"} doesn't accept images`);
         continue;
       }
 
@@ -492,6 +551,12 @@
           };
           reader.readAsDataURL(file);
         }
+      } else if (item.kind === "file") {
+        // A file copied from the file manager; plain text pastes as usual.
+        const file = item.getAsFile();
+        if (!file) continue;
+        event.preventDefault();
+        attachTextFile(file);
       }
     }
   }
@@ -837,7 +902,10 @@
       followups = [];
 
       // Build file parts for AI (using presigned URLs)
-      const fileParts: FileUIPart[] = attachedFiles.map((file) => ({
+      const textFiles = attachedFiles.filter((file) => file.content !== undefined);
+      const mediaFiles = attachedFiles.filter((file) => file.content === undefined);
+
+      const fileParts: FileUIPart[] = mediaFiles.map((file) => ({
         type: "file" as const,
         url: file.url, // 24h presigned URL for AI
         mediaType: file.mediaType,
@@ -857,19 +925,25 @@
         key: string;
         mediaType: string;
         filename: string;
-      }> = attachedFiles.map((file) => ({
+      }> = mediaFiles.map((file) => ({
         type: "file" as const,
         key: file.key, // Store R2 key in DB
         mediaType: file.mediaType,
         filename: file.filename
       }));
 
-      // Send message with files using new API
+      // Text files ride in the message itself as data parts, ahead of the
+      // text, so the model reads them before the request about them. The
+      // cast is because a new message has none of the stored message's
+      // fields yet, which the text/files form of this call doesn't ask for.
       chat.sendMessage(
         {
-          text: chatInput,
-          ...(fileParts.length > 0 && { files: fileParts })
-        },
+          parts: [
+            ...fileParts,
+            ...textFiles.map((file) => createAttachedFilePart(file.filename, file.content ?? "")),
+            { type: "text", text: chatInput }
+          ]
+        } as unknown as Parameters<typeof chat.sendMessage>[0],
         {
           body: {
             modelId: selectedModelId,
@@ -921,7 +995,13 @@
       <div class="attached-files mb-2 flex flex-wrap gap-2">
         {#each attachedFiles as file (file.id)}
           <div class="relative">
-            {#if file.mediaType.startsWith("video/")}
+            {#if file.content !== undefined}
+              <div
+                class="flex h-20 w-32 items-center justify-center break-all rounded border p-1 text-center text-xs"
+              >
+                File: {file.filename}
+              </div>
+            {:else if file.mediaType.startsWith("video/")}
               <div
                 class="flex h-20 w-32 items-center justify-center break-all rounded border p-1 text-center text-xs"
               >
@@ -962,28 +1042,26 @@
     {/if}
 
     <div class="chat-input-container flex gap-2">
-      {#if selectedModel()?.supportsImages !== false || selectedModel()?.supportsVideo}
-        <Button
-          type="button"
-          variant="outline"
-          onclick={() => fileInputRef?.click()}
-          disabled={chat.status === "streaming" || chat.status === "submitted"}
-          aria-label={attachLabel}
+      <Button
+        type="button"
+        variant="outline"
+        onclick={() => fileInputRef?.click()}
+        disabled={chat.status === "streaming" || chat.status === "submitted"}
+        aria-label={attachLabel}
+      >
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          class="h-5 w-5"
+          viewBox="0 0 20 20"
+          fill="currentColor"
         >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            class="h-5 w-5"
-            viewBox="0 0 20 20"
-            fill="currentColor"
-          >
-            <path
-              fill-rule="evenodd"
-              d="M8 4a3 3 0 00-3 3v4a5 5 0 0010 0V7a1 1 0 112 0v4a7 7 0 11-14 0V7a5 5 0 0110 0v4a3 3 0 11-6 0V7a1 1 0 012 0v4a1 1 0 102 0V7a3 3 0 00-3-3z"
-              clip-rule="evenodd"
-            />
-          </svg>
-        </Button>
-      {/if}
+          <path
+            fill-rule="evenodd"
+            d="M8 4a3 3 0 00-3 3v4a5 5 0 0010 0V7a1 1 0 112 0v4a7 7 0 11-14 0V7a5 5 0 0110 0v4a3 3 0 11-6 0V7a1 1 0 012 0v4a1 1 0 102 0V7a3 3 0 00-3-3z"
+            clip-rule="evenodd"
+          />
+        </svg>
+      </Button>
       <Textarea
         bind:value={chatInput}
         onkeydown={handleMessageSubmit}

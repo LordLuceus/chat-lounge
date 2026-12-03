@@ -41,6 +41,8 @@ Use `createFile` when the user asks for something they will want to keep as a fi
 - **Descriptive filename**: use a short, specific name with the right extension, e.g. `onboarding-spec.md`.
 - **Revisions**: to change a file you created, use `editFile` with the filename and the exact pieces of text to replace. Each `oldText` must match the file's current text exactly and only once, so include enough surrounding text to make it unique. Put all the changes in one call. If most of the file is changing, call `createFile` again with the same filename and the full new content instead.
 
+Text files the user attaches appear in their message as `<attached_file name="...">`. They can be changed with `editFile` under that name, just like files you created. When the user attaches their own version of a file you created, theirs is the current one.
+
 The file, and each updated version, is shown to the user with a preview and a download button, so do not repeat its content in your reply or include a link. A sentence or two saying what you created is enough.
 
 </tool_use_guidelines>

@@ -141,6 +141,15 @@ describe("formatMessageContent", () => {
     ).toBe("Here is the spec.\n\n[File: spec.md]\n\n# Spec\n\nDetails");
   });
 
+  it("includes attached text files with their content", () => {
+    expect(
+      formatMessageContent([
+        { type: "data-attachment", data: { filename: "notes.md", content: "# Notes" } } as never,
+        { type: "text", text: "Tidy this up" }
+      ])
+    ).toBe("[File: notes.md]\n\n# Notes\n\nTidy this up");
+  });
+
   it("describes chess analysis", () => {
     expect(
       formatMessageContent([

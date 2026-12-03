@@ -114,6 +114,41 @@ describe("Chat", () => {
     expect(screen.getByRole("button", { name: "Regenerate" })).toBeInTheDocument();
   });
 
+  it("attaches text files to the message and rejects binary ones", async () => {
+    render(ChatHarness);
+    const input = document.querySelector('form input[type="file"]') as HTMLInputElement;
+    expect(input.accept).toContain("image/png");
+    expect(input.accept).toContain(".md");
+
+    // applyAccept is off because the picker filter is only advisory.
+    const upload = userEvent.setup({ applyAccept: false });
+    await upload.upload(input, [
+      new File(["# Notes"], "notes.md", { type: "text/markdown" }),
+      new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xff, 0xfe])], "archive.zip")
+    ]);
+
+    await waitFor(() => expect(screen.getByText("File: notes.md")).toBeInTheDocument());
+    expect(screen.queryByText("File: archive.zip")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove notes.md" })).toBeInTheDocument();
+
+    await sendMessage("Tidy this up");
+
+    const request = requests.find((r) => r.url === "/api/chat")!;
+    expect((request.body.messages as Array<{ parts: unknown[] }>).at(-1)).toMatchObject({
+      role: "user",
+      parts: [
+        { type: "data-attachment", data: { filename: "notes.md", content: "# Notes" } },
+        { type: "text", text: "Tidy this up" }
+      ]
+    });
+    expect(request.body.storageParts).toBeUndefined();
+    expect(requests.some((r) => r.url === "/api/upload")).toBe(false);
+
+    // The sent message shows the file, and the draft's attachment is cleared.
+    expect(screen.getByRole("group", { name: "File: notes.md" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove notes.md" })).not.toBeInTheDocument();
+  });
+
   it("creates a conversation after the first reply and navigates to it", async () => {
     render(ChatHarness);
     await sendMessage("First message");

@@ -6,6 +6,7 @@
   import * as Avatar from "$lib/components/ui/avatar";
   import {
     formatMessageContent,
+    getAttachedFile,
     getChessPart,
     getCreatedFile,
     getGeneratedImage,
@@ -279,6 +280,11 @@
             </div>
           {:else if isGeneratingImage(part)}
             <p class="my-2 animate-pulse" role="status">Generating image…</p>
+          {/if}
+        {:else if part.type === "data-attachment"}
+          {@const file = getAttachedFile(part)}
+          {#if file}
+            <CreatedFile {file} />
           {/if}
         {:else if isFilePartType(part.type)}
           {@const file = getCreatedFile(part)}

@@ -210,6 +210,23 @@ describe("MessageContent", () => {
     expect(screen.getByText("Editing file…")).toBeInTheDocument();
   });
 
+  it("shows text files the user attached", () => {
+    render(MessageContent, {
+      message: {
+        role: "user",
+        parts: [
+          { type: "data-attachment", data: { filename: "notes.md", content: "# Notes" } } as never,
+          { type: "text", text: "Tidy this up" }
+        ]
+      }
+    });
+
+    expect(screen.getByRole("group", { name: "File: notes.md" })).toHaveTextContent("7 B");
+    expect(screen.getByText("# Notes").tagName).toBe("PRE");
+    expect(screen.getByRole("button", { name: "Download notes.md" })).toBeInTheDocument();
+    expect(screen.getByText("Tidy this up")).toBeInTheDocument();
+  });
+
   it("embeds YouTube video inputs", async () => {
     vi.stubGlobal(
       "fetch",

@@ -3,7 +3,12 @@ import charPrompt from "$lib/data/character_prompt.txt?raw";
 import chessGuidelines from "$lib/data/chess_guidelines.md?raw";
 import imageGuidelines from "$lib/data/image_generation_guidelines.md?raw";
 import baseToolGuidelines from "$lib/data/tool_use_guidelines.md?raw";
-import { collectFiles, formatMessageContent } from "$lib/helpers";
+import {
+  collectFiles,
+  formatAttachedFileForModel,
+  formatMessageContent,
+  getAttachedFile
+} from "$lib/helpers";
 import { errorHandler } from "$lib/helpers/ai-error-handler";
 import { getAgentByName, type AgentWithUsage } from "$lib/server/agents-service";
 import {
@@ -51,6 +56,15 @@ import {
 import type { ChatMessage } from "gpt-tokenizer/GptEncoding";
 import { isWithinTokenLimit } from "gpt-tokenizer/model/gpt-4";
 import { v4 as uuidv4 } from "uuid";
+
+/**
+ * Text files the user attached are data parts holding the file's content,
+ * which models can't read as such; they are sent as labelled text instead.
+ */
+function convertDataPart(part: { type: string }) {
+  const file = getAttachedFile(part);
+  return file ? { type: "text" as const, text: formatAttachedFileForModel(file) } : undefined;
+}
 
 class AIService {
   private client:
@@ -215,7 +229,7 @@ class AIService {
       model: this.client(model.id),
       // The tools are passed so their results reach the model the way each
       // tool intends (editFile sends a confirmation, not the whole file).
-      messages: await convertToModelMessages(messages, { tools }),
+      messages: await convertToModelMessages(messages, { tools, convertDataPart }),
       system,
       ...(tools && { tools, stopWhen: stepCountIs(20) }),
       providerOptions: {
@@ -242,10 +256,10 @@ class AIService {
 
     const { text } = await generateText({
       model: this.client(model.id),
-      messages: await convertToModelMessages([
-        ...messages.slice(0, -1),
-        { role: "user", parts: [{ type: "text", text: prompt }] }
-      ]),
+      messages: await convertToModelMessages(
+        [...messages.slice(0, -1), { role: "user", parts: [{ type: "text", text: prompt }] }],
+        { convertDataPart }
+      ),
       system,
       // The summary request replays the conversation's thinking blocks under a
       // different system prompt and without tools, so they never match.

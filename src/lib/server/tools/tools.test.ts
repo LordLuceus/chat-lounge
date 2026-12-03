@@ -14,7 +14,7 @@ vi.mock("$lib/server/r2-storage", () => ({ uploadGeneratedImageToR2: vi.fn() }))
 
 const { env } = await import("$env/dynamic/private");
 const { createTools } = await import("./index");
-const { createFile } = await import("./create-file");
+const { createFileTools } = await import("./create-file");
 const { currentTime } = await import("./current-time");
 const { webSearch } = await import("./web-search");
 const { fetchWebpage } = await import("./fetch-webpage");
@@ -42,6 +42,7 @@ describe("createTools", () => {
     expect(Object.keys(createTools()).sort()).toEqual([
       "createFile",
       "currentTime",
+      "editFile",
       "fetchWebpage",
       "webSearch"
     ]);
@@ -58,6 +59,8 @@ describe("createTools", () => {
 });
 
 describe("createFile", () => {
+  const { createFile } = createFileTools();
+
   it("confirms the file with a safe name and its size in bytes", async () => {
     expect(await run(createFile, { filename: "docs/spéc.md", content: "héllo" })).toEqual({
       success: true,
@@ -73,6 +76,83 @@ describe("createFile", () => {
     expect(schema.safeParse({ filename: "a.md", content: "" }).success).toBe(false);
     expect(schema.safeParse({ filename: "", content: "x" }).success).toBe(false);
     expect(schema.safeParse({ filename: "a.md", content: "x" }).success).toBe(true);
+  });
+});
+
+describe("editFile", () => {
+  const edit = (oldText: string, newText: string) => ({ oldText, newText });
+
+  it("edits a file from the conversation and returns the new version", async () => {
+    const files = new Map([["spec.md", "# Spec\n\nDraft"]]);
+    const { editFile } = createFileTools(files);
+
+    expect(
+      await run(editFile, {
+        filename: "spec.md",
+        edits: [edit("Spec", "Plan"), edit("Draft", "Final")]
+      })
+    ).toEqual({ success: true, filename: "spec.md", content: "# Plan\n\nFinal", replacements: 2 });
+    expect(files.get("spec.md")).toBe("# Plan\n\nFinal");
+  });
+
+  it("builds on files created and edited earlier in the same response", async () => {
+    const { createFile, editFile } = createFileTools();
+    await run(createFile, { filename: "a.md", content: "one" });
+    await run(editFile, { filename: "a.md", edits: [edit("one", "two")] });
+    expect(await run(editFile, { filename: "a.md", edits: [edit("two", "three")] })).toMatchObject({
+      success: true,
+      content: "three"
+    });
+
+    // Creating the file again replaces what edits apply to.
+    await run(createFile, { filename: "a.md", content: "fresh" });
+    expect(await run(editFile, { filename: "a.md", edits: [edit("fresh", "new")] })).toMatchObject({
+      content: "new"
+    });
+  });
+
+  it("explains unknown files and failed edits without changing anything", async () => {
+    const files = new Map([["spec.md", "# Spec"]]);
+    const { editFile } = createFileTools(files);
+
+    expect(await run(editFile, { filename: "other.md", edits: [edit("a", "b")] })).toEqual({
+      success: false,
+      message: 'There is no file named "other.md" in this conversation. The files are: spec.md.'
+    });
+    expect(
+      await run(createFileTools().editFile, { filename: "x.md", edits: [edit("a", "b")] })
+    ).toMatchObject({ success: false, message: expect.stringContaining("createFile first") });
+
+    expect(
+      await run(editFile, { filename: "spec.md", edits: [edit("Spec", "Plan"), edit("nope", "x")] })
+    ).toMatchObject({ success: false, message: expect.stringContaining("Edit 2") });
+    expect(files.get("spec.md")).toBe("# Spec");
+  });
+
+  it("tells the model the edit was applied without repeating the file", async () => {
+    const { editFile } = createFileTools();
+    const toModelOutput = editFile.toModelOutput as (options: {
+      toolCallId: string;
+      input: unknown;
+      output: unknown;
+    }) => unknown;
+
+    expect(
+      await toModelOutput({
+        toolCallId: "c",
+        input: {},
+        output: { success: true, filename: "a.md", content: "héllo", replacements: 1 }
+      })
+    ).toEqual({
+      type: "json",
+      value: { success: true, filename: "a.md", replacements: 1, size: 6 }
+    });
+
+    const failure = { success: false, message: "oldText was not found" };
+    expect(await toModelOutput({ toolCallId: "c", input: {}, output: failure })).toEqual({
+      type: "json",
+      value: failure
+    });
   });
 });
 

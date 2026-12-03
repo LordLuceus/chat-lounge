@@ -179,6 +179,37 @@ describe("MessageContent", () => {
     expect(screen.getByText("Creating file…")).toBeInTheDocument();
   });
 
+  it("shows the updated file after an edit, and the tool call when an edit fails", () => {
+    render(MessageContent, {
+      message: {
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-editFile",
+            toolCallId: "e1",
+            state: "output-available",
+            input: { filename: "spec.md", edits: [{ oldText: "Spec", newText: "Plan" }] },
+            output: { success: true, filename: "spec.md", content: "# Plan", replacements: 1 }
+          } as never,
+          {
+            type: "tool-editFile",
+            toolCallId: "e2",
+            state: "output-available",
+            input: { filename: "spec.md", edits: [{ oldText: "nope", newText: "x" }] },
+            output: { success: false, message: "oldText was not found" }
+          } as never,
+          { type: "tool-editFile", toolCallId: "e3", state: "input-streaming" } as never
+        ]
+      }
+    });
+
+    expect(screen.getByRole("group", { name: "File: spec.md" })).toHaveTextContent("6 B, updated");
+    expect(screen.getByText("# Plan").tagName).toBe("PRE");
+    expect(screen.getAllByRole("button", { name: "Download spec.md" })).toHaveLength(1);
+    expect(screen.getByText("editFile")).toBeInTheDocument();
+    expect(screen.getByText("Editing file…")).toBeInTheDocument();
+  });
+
   it("embeds YouTube video inputs", async () => {
     vi.stubGlobal(
       "fetch",

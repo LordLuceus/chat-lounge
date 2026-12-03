@@ -46,7 +46,7 @@
     {#if writing}
       <span class="animate-pulse text-sm opacity-80" role="status">Writing…</span>
     {:else}
-      <span class="text-sm opacity-80">{size}</span>
+      <span class="text-sm opacity-80">{size}{file.edited ? ", updated" : ""}</span>
     {/if}
   </p>
 

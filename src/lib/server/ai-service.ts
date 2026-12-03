@@ -3,7 +3,7 @@ import charPrompt from "$lib/data/character_prompt.txt?raw";
 import chessGuidelines from "$lib/data/chess_guidelines.md?raw";
 import imageGuidelines from "$lib/data/image_generation_guidelines.md?raw";
 import baseToolGuidelines from "$lib/data/tool_use_guidelines.md?raw";
-import { formatMessageContent } from "$lib/helpers";
+import { collectFiles, formatMessageContent } from "$lib/helpers";
 import { errorHandler } from "$lib/helpers/ai-error-handler";
 import { getAgentByName, type AgentWithUsage } from "$lib/server/agents-service";
 import {
@@ -119,9 +119,15 @@ class AIService {
 
     // Tools only matter when the model can call them; the image tool is also
     // only offered when the user has a key for a provider that generates images,
-    // and the chess tools when the server has a chess engine.
+    // and the chess tools when the server has a chess engine. Files are read
+    // from the full conversation, so they can still be edited after the
+    // messages that created them have been summarised away.
     const tools = model.supportsTools
-      ? createTools({ imageGeneration, chess: isChessEngineAvailable() })
+      ? createTools({
+          imageGeneration,
+          chess: isChessEngineAvailable(),
+          files: collectFiles(messages)
+        })
       : undefined;
 
     const response = await this.getResponse(
@@ -207,7 +213,9 @@ class AIService {
 
     const result = streamText({
       model: this.client(model.id),
-      messages: await convertToModelMessages(messages),
+      // The tools are passed so their results reach the model the way each
+      // tool intends (editFile sends a confirmation, not the whole file).
+      messages: await convertToModelMessages(messages, { tools }),
       system,
       ...(tools && { tools, stopWhen: stepCountIs(20) }),
       providerOptions: {

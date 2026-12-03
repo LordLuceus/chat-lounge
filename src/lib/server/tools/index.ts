@@ -1,11 +1,11 @@
 import { createChessTools } from "./chess";
-import { createFile } from "./create-file";
+import { createFileTools } from "./create-file";
 import { currentTime } from "./current-time";
 import { fetchWebpage } from "./fetch-webpage";
 import { createGenerateImageTool, type GenerateImageToolOptions } from "./generate-image";
 import { webSearch } from "./web-search";
 
-export type { CreateFileOutput } from "./create-file";
+export type { CreateFileOutput, EditFileOutput } from "./create-file";
 export type { GenerateImageOutput, GenerateImageToolOptions } from "./generate-image";
 
 export interface ToolOptions {
@@ -13,6 +13,8 @@ export interface ToolOptions {
   imageGeneration?: GenerateImageToolOptions;
   /** When true, the chess analysis tools are offered (a chess engine is configured). */
   chess?: boolean;
+  /** The latest content of each file in the conversation, for `editFile` to change. */
+  files?: Map<string, string>;
 }
 
 /**
@@ -21,9 +23,9 @@ export interface ToolOptions {
  * offered when the user has a key for a provider that can generate images.
  * The chess tools need a Stockfish binary on the server.
  */
-export function createTools({ imageGeneration, chess }: ToolOptions = {}) {
+export function createTools({ imageGeneration, chess, files }: ToolOptions = {}) {
   return {
-    createFile,
+    ...createFileTools(files),
     currentTime,
     fetchWebpage,
     webSearch,

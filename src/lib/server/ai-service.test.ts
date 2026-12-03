@@ -102,6 +102,7 @@ describe("AIService.run", () => {
     expect(Object.keys(options.tools).sort()).toEqual([
       "createFile",
       "currentTime",
+      "editFile",
       "fetchWebpage",
       "webSearch"
     ]);
@@ -171,6 +172,39 @@ describe("AIService.run", () => {
     });
     await new AIService("openai" as never, "key").run([user("u1", "user", "Hi")], MODEL, "user_1");
     expect(lastCall().options.system.startsWith("<tool_use_guidelines>")).toBe(true);
+  });
+
+  it("lets the model edit files from earlier in the conversation", async () => {
+    const created = {
+      id: "a1",
+      role: "assistant",
+      parts: [
+        {
+          type: "tool-createFile",
+          toolCallId: "c1",
+          state: "output-available",
+          input: { filename: "spec.md", content: "# Spec" },
+          output: { success: true, filename: "spec.md", size: 6 }
+        }
+      ]
+    } as never;
+    await new AIService("openai" as never, "key").run(
+      [user("u1", "user", "Write a spec"), created, user("u2", "user", "Rename it")],
+      MODEL,
+      "user_1"
+    );
+
+    const { options } = lastCall();
+    expect(
+      await options.tools.editFile.execute(
+        { filename: "spec.md", edits: [{ oldText: "Spec", newText: "Plan" }] },
+        { toolCallId: "e1", messages: [] }
+      )
+    ).toMatchObject({ success: true, content: "# Plan" });
+    // The same tools convert the history, so stored edits reach the model as
+    // a confirmation rather than the whole file.
+    const { convertToModelMessages } = await import("ai");
+    expect(vi.mocked(convertToModelMessages).mock.lastCall?.[1]).toEqual({ tools: options.tools });
   });
 
   it("offers the image tool and its guidelines when an image model is available", async () => {

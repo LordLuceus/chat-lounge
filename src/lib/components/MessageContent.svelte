@@ -12,6 +12,8 @@
     getPendingChessPart,
     isChessPartType,
     isCreatingFile,
+    isEditingFile,
+    isFilePartType,
     isGeneratingImage
   } from "$lib/helpers";
   import { fetchYouTubeTitle, getYouTubeVideoId, isYouTubeUrl } from "$lib/helpers/youtube";
@@ -278,12 +280,14 @@
           {:else if isGeneratingImage(part)}
             <p class="my-2 animate-pulse" role="status">Generating image…</p>
           {/if}
-        {:else if part.type === "tool-createFile"}
+        {:else if isFilePartType(part.type)}
           {@const file = getCreatedFile(part)}
           {#if file}
             <CreatedFile {file} />
           {:else if isCreatingFile(part)}
             <p class="my-2 animate-pulse" role="status">Creating file…</p>
+          {:else if isEditingFile(part)}
+            <p class="my-2 animate-pulse" role="status">Editing file…</p>
           {:else}
             <ToolCallDisplay {part} />
           {/if}

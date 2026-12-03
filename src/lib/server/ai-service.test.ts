@@ -394,6 +394,7 @@ describe("AIService.run persistence", () => {
     ]);
     // The summary request replays the thinking blocks under another prompt.
     expect(mocks.generateText.mock.calls[0][0].providerOptions.anthropic.thinking).toEqual({
+      type: "adaptive",
       blockBinding: { prefixMismatchBehavior: "drop_block" }
     });
   });

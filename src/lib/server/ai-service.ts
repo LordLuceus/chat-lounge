@@ -244,7 +244,9 @@ class AIService {
       ...(model.adaptiveThinking && {
         providerOptions: {
           anthropic: {
-            thinking: { blockBinding: this.ANTHROPIC_BLOCK_BINDING }
+            // The type is spelled out because the API rejects the binding
+            // setting on its own; adaptive is what these models run anyway.
+            thinking: { type: "adaptive", blockBinding: this.ANTHROPIC_BLOCK_BINDING }
           } satisfies AnthropicProviderOptions
         }
       })

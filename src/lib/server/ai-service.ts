@@ -71,6 +71,17 @@ class AIService {
     thinkingConfig: { includeThoughts: true }
   };
 
+  // Claude's newer models sign each thinking block against the conversation
+  // that produced it: the system prompt, the tool set and every earlier
+  // message. Ours legitimately change between turns (the date in the system
+  // prompt, edited agent instructions, tools that come and go with API keys,
+  // summarisation), and by default a replayed block that no longer matches
+  // fails the whole request. Dropping the stale block instead only costs the
+  // model its earlier reasoning; the visible conversation is unaffected.
+  private readonly ANTHROPIC_BLOCK_BINDING = {
+    prefixMismatchBehavior: "drop_block"
+  } as const;
+
   constructor(
     private provider: AIProvider,
     private apiKey: string
@@ -184,7 +195,11 @@ class AIService {
     const anthropicConfig = {
       thinking: thinking
         ? model.adaptiveThinking
-          ? { type: "adaptive", display: "summarized" }
+          ? {
+              type: "adaptive",
+              display: "summarized",
+              blockBinding: this.ANTHROPIC_BLOCK_BINDING
+            }
           : { type: "enabled", budgetTokens: 4096 }
         : { type: "disabled" },
       effort: model.adaptiveThinking ? "high" : undefined
@@ -213,17 +228,26 @@ class AIService {
     return result;
   }
 
-  private async generateSummary(messages: UIMessage[], modelId: string, system?: string) {
+  private async generateSummary(messages: UIMessage[], model: Model, system?: string) {
     const prompt =
       "Summarise this conversation. Keep it concise, but retain as much information as possible.";
 
     const { text } = await generateText({
-      model: this.client(modelId),
+      model: this.client(model.id),
       messages: await convertToModelMessages([
         ...messages.slice(0, -1),
         { role: "user", parts: [{ type: "text", text: prompt }] }
       ]),
-      system
+      system,
+      // The summary request replays the conversation's thinking blocks under a
+      // different system prompt and without tools, so they never match.
+      ...(model.adaptiveThinking && {
+        providerOptions: {
+          anthropic: {
+            thinking: { blockBinding: this.ANTHROPIC_BLOCK_BINDING }
+          } satisfies AnthropicProviderOptions
+        }
+      })
     });
 
     return text;
@@ -393,7 +417,7 @@ class AIService {
 
     const summary = await this.generateSummary(
       messages,
-      model.id,
+      model,
       await this.prepareSystemPrompt(agent, userId)
     );
     await addConversationMessage(

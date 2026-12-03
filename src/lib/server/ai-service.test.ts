@@ -220,7 +220,13 @@ describe("AIService.run", () => {
       true
     );
     expect(lastCall().options.providerOptions.anthropic).toEqual({
-      thinking: { type: "adaptive", display: "summarized" },
+      thinking: {
+        type: "adaptive",
+        display: "summarized",
+        // A system prompt that changed since a thinking block was written
+        // (the date rolls over daily) drops the block instead of failing.
+        blockBinding: { prefixMismatchBehavior: "drop_block" }
+      },
       effort: "high"
     });
     expect(lastCall().options.providerOptions.openrouter.reasoning.enabled).toBe(true);
@@ -386,6 +392,10 @@ describe("AIService.run persistence", () => {
       undefined,
       true
     ]);
+    // The summary request replays the thinking blocks under another prompt.
+    expect(mocks.generateText.mock.calls[0][0].providerOptions.anthropic.thinking).toEqual({
+      blockBinding: { prefixMismatchBehavior: "drop_block" }
+    });
   });
 });
 

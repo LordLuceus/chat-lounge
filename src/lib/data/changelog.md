@@ -1,5 +1,9 @@
 # ChatLounge Changelog
 
+## 3 Dec 2026
+
+- **Fixed**: continuing an older conversation with one of the newer Claude models with thinking switched on no longer fails with an "Invalid signature in thinking block" error. These models tie their reasoning to the exact conversation that produced it, including details that change from day to day; when it no longer matches, the earlier reasoning is now set aside and the conversation carries on.
+
 ## 11 Nov 2026
 
 - **New for admins**: the model used to generate conversation titles and follow-up suggestions can now be set per provider on the admin models page, instead of being fixed in the code. Each provider keeps its previous model until it is changed, and can be reset to that default.

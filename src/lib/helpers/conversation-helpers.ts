@@ -1,5 +1,6 @@
 import type { ConversationWithMessageMap } from "$lib/server/conversations-service";
 import { describeChessPart, getChessPart } from "./chess";
+import { getCreatedFile } from "./created-file";
 import { getGeneratedImage } from "./generated-image";
 import type { DBMessage } from "$lib/types/db";
 import type { Message } from "@prisma/client";
@@ -89,6 +90,8 @@ export function formatMessageContent(parts: UIMessagePart<UIDataTypes, UITools>[
       if (generated) {
         return `[Generated image: ${generated.prompt || generated.filename || generated.key}]`;
       }
+      const file = getCreatedFile(part);
+      if (file) return `[File: ${file.filename}]\n\n${file.content}`;
       const chess = getChessPart(part);
       if (chess) return describeChessPart(chess);
       return "";

@@ -1,14 +1,17 @@
 <script lang="ts">
   import { copyCodeBlocks } from "$lib/actions/copy-code";
   import ChessAnalysis from "$lib/components/ChessAnalysis.svelte";
+  import CreatedFile from "$lib/components/CreatedFile.svelte";
   import ToolCallDisplay from "$lib/components/ToolCallDisplay.svelte";
   import * as Avatar from "$lib/components/ui/avatar";
   import {
     formatMessageContent,
     getChessPart,
+    getCreatedFile,
     getGeneratedImage,
     getPendingChessPart,
     isChessPartType,
+    isCreatingFile,
     isGeneratingImage
   } from "$lib/helpers";
   import { fetchYouTubeTitle, getYouTubeVideoId, isYouTubeUrl } from "$lib/helpers/youtube";
@@ -274,6 +277,15 @@
             </div>
           {:else if isGeneratingImage(part)}
             <p class="my-2 animate-pulse" role="status">Generating image…</p>
+          {/if}
+        {:else if part.type === "tool-createFile"}
+          {@const file = getCreatedFile(part)}
+          {#if file}
+            <CreatedFile {file} />
+          {:else if isCreatingFile(part)}
+            <p class="my-2 animate-pulse" role="status">Creating file…</p>
+          {:else}
+            <ToolCallDisplay {part} />
           {/if}
         {:else if isChessPartType(part.type)}
           {@const chess = getChessPart(part)}

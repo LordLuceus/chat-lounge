@@ -99,7 +99,12 @@ describe("AIService.run", () => {
     expect(options.system).toContain("User: alice");
     expect(options.system).toMatch(/Current Date: \d{4}-\d{2}-\d{2}/);
     expect(options.system).not.toContain("<special_instructions>");
-    expect(Object.keys(options.tools).sort()).toEqual(["currentTime", "fetchWebpage", "webSearch"]);
+    expect(Object.keys(options.tools).sort()).toEqual([
+      "createFile",
+      "currentTime",
+      "fetchWebpage",
+      "webSearch"
+    ]);
     expect(options.messages).toEqual([user("u1", "user", "Hi")]);
     expect(options.temperature).toBeUndefined();
   });

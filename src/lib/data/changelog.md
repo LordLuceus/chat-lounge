@@ -2,6 +2,7 @@
 
 ## 3 Dec 2026
 
+- **New**: the AI can now create files for you to download. Ask for a spec, a report, a CSV, a config file or a script "as a file" and the reply includes a file card with a preview and a download button, instead of a long block of text to copy out. The file appears as it is being written. It works with any model that supports tools and covers text formats such as Markdown, plain text, CSV, JSON, HTML and source code; Word, Excel and PDF files are not supported yet. Copying, reading aloud or searching a message includes the file's content.
 - **Fixed**: continuing an older conversation with one of the newer Claude models with thinking switched on no longer fails with an "Invalid signature in thinking block" error. These models tie their reasoning to the exact conversation that produced it, including details that change from day to day; when it no longer matches, the earlier reasoning is now set aside and the conversation carries on.
 
 ## 11 Nov 2026

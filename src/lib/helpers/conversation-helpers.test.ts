@@ -126,6 +126,21 @@ describe("formatMessageContent", () => {
     ).toBe("[Generated image: a fox]");
   });
 
+  it("includes created files with their content", () => {
+    expect(
+      formatMessageContent([
+        { type: "text", text: "Here is the spec." },
+        {
+          type: "tool-createFile",
+          toolCallId: "c1",
+          state: "output-available",
+          input: { filename: "spec.md", content: "# Spec\n\nDetails" },
+          output: { success: true, filename: "spec.md", size: 15 }
+        } as never
+      ])
+    ).toBe("Here is the spec.\n\n[File: spec.md]\n\n# Spec\n\nDetails");
+  });
+
   it("describes chess analysis", () => {
     expect(
       formatMessageContent([

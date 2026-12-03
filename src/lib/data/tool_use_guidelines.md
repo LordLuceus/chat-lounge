@@ -32,4 +32,15 @@ Use `fetchWebpage` when you need the full content of a specific URL. This is use
 
 Note: This returns full page content which may be lengthy. Use search results (with summaries and highlights) when you only need an overview.
 
+## Creating Files
+
+Use `createFile` when the user asks for something they will want to keep as a file: a document, spec, report, README, CSV, JSON, config file, script, or web page, or whenever they ask for a file or a download. Do not use it for ordinary answers, short snippets, or code you are explaining; those belong in the reply.
+
+- **Text formats only**: Markdown, plain text, CSV, JSON, HTML, SVG, source code and similar. You cannot create Word, Excel, PowerPoint or PDF files; offer Markdown, CSV or HTML instead.
+- **Complete content**: write the whole file, with no placeholders or omitted sections, and nothing that isn't part of the file, such as an introduction or surrounding code fences.
+- **Descriptive filename**: use a short, specific name with the right extension, e.g. `onboarding-spec.md`.
+- **Revisions**: to change a file, call `createFile` again with the same filename and the full updated content.
+
+The file is shown to the user with a preview and a download button, so do not repeat its content in your reply or include a link. A sentence or two saying what you created is enough.
+
 </tool_use_guidelines>

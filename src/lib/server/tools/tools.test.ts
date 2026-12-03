@@ -14,6 +14,7 @@ vi.mock("$lib/server/r2-storage", () => ({ uploadGeneratedImageToR2: vi.fn() }))
 
 const { env } = await import("$env/dynamic/private");
 const { createTools } = await import("./index");
+const { createFile } = await import("./create-file");
 const { currentTime } = await import("./current-time");
 const { webSearch } = await import("./web-search");
 const { fetchWebpage } = await import("./fetch-webpage");
@@ -38,7 +39,12 @@ beforeEach(() => {
 
 describe("createTools", () => {
   it("offers the image tool only when an image model is available", () => {
-    expect(Object.keys(createTools()).sort()).toEqual(["currentTime", "fetchWebpage", "webSearch"]);
+    expect(Object.keys(createTools()).sort()).toEqual([
+      "createFile",
+      "currentTime",
+      "fetchWebpage",
+      "webSearch"
+    ]);
     const withImage = createTools({
       imageGeneration: {
         userId: "u1",
@@ -48,6 +54,25 @@ describe("createTools", () => {
     });
     expect(Object.keys(withImage)).toContain("generateImage");
     expect(withImage.generateImage?.description).toContain("GPT Image 2");
+  });
+});
+
+describe("createFile", () => {
+  it("confirms the file with a safe name and its size in bytes", async () => {
+    expect(await run(createFile, { filename: "docs/spéc.md", content: "héllo" })).toEqual({
+      success: true,
+      filename: "spéc.md",
+      size: 6
+    });
+  });
+
+  it("requires a filename and content", () => {
+    const schema = createFile.inputSchema as unknown as {
+      safeParse(value: unknown): { success: boolean };
+    };
+    expect(schema.safeParse({ filename: "a.md", content: "" }).success).toBe(false);
+    expect(schema.safeParse({ filename: "", content: "x" }).success).toBe(false);
+    expect(schema.safeParse({ filename: "a.md", content: "x" }).success).toBe(true);
   });
 });
 

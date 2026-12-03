@@ -1,9 +1,11 @@
 import { createChessTools } from "./chess";
+import { createFile } from "./create-file";
 import { currentTime } from "./current-time";
 import { fetchWebpage } from "./fetch-webpage";
 import { createGenerateImageTool, type GenerateImageToolOptions } from "./generate-image";
 import { webSearch } from "./web-search";
 
+export type { CreateFileOutput } from "./create-file";
 export type { GenerateImageOutput, GenerateImageToolOptions } from "./generate-image";
 
 export interface ToolOptions {
@@ -21,6 +23,7 @@ export interface ToolOptions {
  */
 export function createTools({ imageGeneration, chess }: ToolOptions = {}) {
   return {
+    createFile,
     currentTime,
     fetchWebpage,
     webSearch,

@@ -120,6 +120,65 @@ describe("MessageContent", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("shows created files with a preview and a working download", async () => {
+    const createObjectURL = vi.fn<(blob: Blob) => string>(() => "blob:spec");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    let downloaded: { name: string; href: string } | undefined;
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement
+    ) {
+      downloaded = { name: this.download, href: this.href };
+    });
+
+    render(MessageContent, {
+      message: {
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-createFile",
+            toolCallId: "c1",
+            state: "output-available",
+            input: { filename: "spec.md", content: "# Spec" },
+            output: { success: true, filename: "spec.md", size: 6 }
+          } as never
+        ]
+      }
+    });
+
+    expect(screen.getByRole("group", { name: "File: spec.md" })).toHaveTextContent("6 B");
+    expect(screen.getByText("# Spec").tagName).toBe("PRE");
+
+    screen.getByRole("button", { name: "Download spec.md" }).click();
+    expect(downloaded).toEqual({ name: "spec.md", href: "blob:spec" });
+    const blob = createObjectURL.mock.calls[0][0];
+    expect(blob.type).toBe("text/markdown;charset=utf-8");
+    expect(await blob.text()).toBe("# Spec");
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:spec");
+    click.mockRestore();
+  });
+
+  it("shows a file as it is written, without a download until it is complete", () => {
+    render(MessageContent, {
+      message: {
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-createFile",
+            toolCallId: "c1",
+            state: "input-streaming",
+            input: { filename: "notes.md", content: "# No" }
+          } as never,
+          { type: "tool-createFile", toolCallId: "c2", state: "input-streaming" } as never
+        ]
+      }
+    });
+
+    expect(screen.getByRole("group", { name: "File: notes.md" })).toHaveTextContent("Writing…");
+    expect(screen.queryByRole("button", { name: /Download/ })).toBeNull();
+    expect(screen.getByText("Creating file…")).toBeInTheDocument();
+  });
+
   it("embeds YouTube video inputs", async () => {
     vi.stubGlobal(
       "fetch",

@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   getAgent: vi.fn(),
   updateLastUsed: vi.fn(),
   getApiKeys: vi.fn(),
+  getEnabledMcpServers: vi.fn(),
   getConversation: vi.fn(),
   updateConversation: vi.fn(),
   getModel: vi.fn(),
@@ -32,6 +33,9 @@ vi.mock("$lib/server/conversations-service", () => ({
   updateConversation: mocks.updateConversation
 }));
 vi.mock("$lib/server/models-service", () => ({ getModel: mocks.getModel }));
+vi.mock("$lib/server/mcp-servers-service", () => ({
+  getEnabledMcpServers: mocks.getEnabledMcpServers
+}));
 vi.mock("$lib/server/r2-storage", () => ({ getPresignedUrl: mocks.getPresignedUrl }));
 vi.mock("$lib/server/users-service", () => ({ getUser: mocks.getUser }));
 
@@ -65,6 +69,7 @@ beforeEach(() => {
     { provider: "openai", key: "sk-openai" },
     { provider: "google", key: "g-key" }
   ]);
+  mocks.getEnabledMcpServers.mockResolvedValue([]);
   mocks.getConversation.mockResolvedValue({ id: "c1", modelId: MODEL.id });
   mocks.getAgent.mockResolvedValue({ id: "a1", name: "Agent" });
 });
@@ -115,8 +120,10 @@ describe("POST /api/chat", () => {
       messageId,
       thinking,
       storageParts,
-      imageGeneration
+      imageGeneration,
+      mcpServers
     ] = mocks.run.mock.calls[0] as unknown[];
+    expect(mcpServers).toEqual([]);
     expect(messages).toEqual([{ role: "user", parts: text("hi") }]);
     expect(model).toBe(MODEL);
     expect(userId).toBe("user_1");
@@ -141,6 +148,20 @@ describe("POST /api/chat", () => {
     expect(mocks.updateConversation).toHaveBeenCalledWith("c1", { modelId: MODEL.id }, "user_1");
     expect(mocks.updateLastUsed).toHaveBeenCalledWith("user_1", "a1");
     expect(mocks.run.mock.calls[0][3]).toMatchObject({ id: "a1" });
+  });
+
+  it("passes the user's enabled MCP servers on, for models that can call tools", async () => {
+    const servers = [{ id: "s1", name: "Notes", url: "https://notes.example.com/mcp" }];
+    mocks.getEnabledMcpServers.mockResolvedValue(servers);
+
+    await post({});
+    expect(mocks.getEnabledMcpServers).toHaveBeenCalledWith("user_1");
+    expect(mocks.run.mock.calls[0][10]).toBe(servers);
+
+    mocks.getModel.mockResolvedValueOnce({ ...MODEL, supportsTools: false });
+    await post({});
+    expect(mocks.getEnabledMcpServers).toHaveBeenCalledOnce();
+    expect(mocks.run.mock.calls[1][10]).toEqual([]);
   });
 
   it("404s for an unknown agent or conversation", async () => {

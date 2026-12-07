@@ -1,5 +1,9 @@
 # ChatLounge Changelog
 
+## 7 Dec 2026
+
+- **New**: you can now connect your own tools to the AI with MCP (Model Context Protocol) servers. Under Settings, in the new "Tool Servers (MCP)" section, add the address of a remote MCP server, for example one for your issue tracker, your notes or a database, along with any headers it needs such as an access token. Its tools are then available in every conversation with a model that supports tools, alongside web search and the other built-in tools, and each call shows in the reply with its input and result. "Test connection" shows whether a server can be reached and which tools it offers, and each server has a switch to turn it off without removing it. Headers are stored encrypted and never shown again. Servers must be reachable over the internet at an https address; servers that run as a program on your own computer, and servers that sign in with OAuth, are not supported yet. Only connect servers you trust, since the AI can call their tools on your behalf.
+
 ## 3 Dec 2026
 
 - **New**: you can now attach text files to a message, not just images and videos. Markdown, plain text, CSV, JSON, source code and other text files up to 256KB are sent to the AI as text, so they work with every model, and you can also paste a file copied from your file manager. Attached files show in the conversation with a preview and a download button. If you download a file the AI created, change it yourself and attach it again, the AI carries on from your version and can edit it in place.

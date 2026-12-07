@@ -1,6 +1,7 @@
 import { ALL_PROVIDERS } from "$lib/helpers/api-key-utils";
 import { ApiKeyEncryptionError } from "$lib/server/api-key-crypto";
 import { MAX_API_KEY_LENGTH, saveApiKey } from "$lib/server/api-keys-service";
+import { listMcpServers } from "$lib/server/mcp-servers-service";
 import { getUser, updateUserSettings } from "$lib/server/users-service";
 import type { AIProvider } from "$lib/types/db";
 import { fail } from "@sveltejs/kit";
@@ -21,7 +22,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 
   return {
     useBaseInstructions: user.useBaseInstructions,
-    customBaseInstructions: user.customBaseInstructions
+    customBaseInstructions: user.customBaseInstructions,
+    mcpServers: await listMcpServers(user.id)
   };
 };
 

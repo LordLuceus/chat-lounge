@@ -312,7 +312,7 @@
                   : "Analysing position…"}
             </p>
           {/if}
-        {:else if part.type.startsWith("tool-") && part.type !== "tool-call" && part.type !== "tool-result"}
+        {:else if part.type === "dynamic-tool" || (part.type.startsWith("tool-") && part.type !== "tool-call" && part.type !== "tool-result")}
           <ToolCallDisplay {part} />
         {/if}
       {/each}

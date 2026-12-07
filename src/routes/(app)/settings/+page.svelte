@@ -1,5 +1,6 @@
 <script lang="ts">
   import ApiKeyManager from "$lib/components/ApiKeyManager.svelte";
+  import McpServerManager from "$lib/components/McpServerManager.svelte";
   import BaseInstructionsManager from "$lib/components/BaseInstructionsManager.svelte";
   import { Show } from "svelte-clerk";
   import { useClerkContext } from "svelte-clerk/client";
@@ -25,7 +26,7 @@
   <Show when="signed-in">
     <h1>Settings</h1>
     <p>Welcome, {user?.username}!</p>
-    <p>Here you can manage your API keys and custom model instructions.</p>
+    <p>Here you can manage your API keys, tool servers and custom model instructions.</p>
     <h2>API Keys</h2>
     <p>
       Manage your API keys for supported providers. To use the app, at least one of Mistral, OpenAI,
@@ -34,6 +35,16 @@
     </p>
 
     <ApiKeyManager keys={data?.keys || {}} {form} />
+
+    <h2>Tool Servers (MCP)</h2>
+    <p>
+      Connect your own tools to the AI with the Model Context Protocol. Add the address of a remote
+      MCP server, such as one for your issue tracker, notes or database, and its tools become
+      available in your conversations with any model that supports tools. Only connect servers you
+      trust: the AI can call their tools on your behalf, and what they return is sent to the model.
+    </p>
+
+    <McpServerManager servers={data?.mcpServers ?? []} />
 
     <h2>Base Instructions</h2>
     <p>

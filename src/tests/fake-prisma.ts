@@ -81,7 +81,8 @@ const DEFAULTS: Record<string, Row> = {
     preferredModelId: null
   },
   agentUser: { lastUsedAt: null, isOwner: false },
-  apiKey: {}
+  apiKey: {},
+  mcpServer: { transport: "http", encryptedHeaders: null, enabled: true }
 };
 
 export function createFakePrisma(options: FakePrismaOptions = {}) {

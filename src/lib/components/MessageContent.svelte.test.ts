@@ -300,4 +300,34 @@ describe("MessageContent", () => {
     expect(screen.getByText("Reasoning").tagName).toBe("SUMMARY");
     expect(screen.getByText("Let me think")).toBeInTheDocument();
   });
+
+  it("shows calls to the user's MCP tools with their input, output and errors", () => {
+    render(MessageContent, {
+      message: {
+        role: "assistant",
+        parts: [
+          {
+            type: "dynamic-tool",
+            toolName: "my_notes_search",
+            toolCallId: "m1",
+            state: "output-available",
+            input: { query: "tea" },
+            output: "Results for tea"
+          },
+          {
+            type: "dynamic-tool",
+            toolName: "my_notes_delete",
+            toolCallId: "m2",
+            state: "output-error",
+            input: { id: 7 },
+            errorText: "No such note"
+          }
+        ]
+      }
+    });
+    expect(screen.getByText("my_notes_search")).toBeInTheDocument();
+    expect(screen.getByText("Results for tea")).toBeInTheDocument();
+    expect(screen.getByText("my_notes_delete")).toBeInTheDocument();
+    expect(screen.getByText("No such note")).toBeInTheDocument();
+  });
 });

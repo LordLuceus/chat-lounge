@@ -156,6 +156,7 @@ Required environment variables (see `.env.example`):
 - `API_KEY_ENCRYPTION_KEY`: 32 random bytes (base64 or hex) used to encrypt users' provider API keys at rest with AES-256-GCM. Generate one with `openssl rand -base64 32`. The server refuses to start in production without it. Keep it with your backups: if it is lost, every stored API key becomes unreadable and users have to enter their keys again
 - API keys for AI providers are entered by each user in Settings and stored encrypted in the database
 - `CHESS_ENGINE_PATH` (optional): path to a Stockfish binary for the chess analysis tools; when unset, `stockfish` on the PATH is used if present, otherwise the tools are not offered. The Docker image installs it
+- `MCP_ALLOW_PRIVATE_HOSTS` (optional): users can connect their own MCP servers in Settings. By default the app only connects to public `https` addresses, so that a user cannot point it at your database, your internal network or a cloud metadata endpoint. Set this to `true` only if every user of your deployment is trusted and you want MCP servers on your own network (or plain `http`) to work
 
 ## Contributing
 

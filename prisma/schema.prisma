@@ -63,6 +63,24 @@ model ApiKey {
   @@map("apiKey")
 }
 
+/// A remote MCP server a user connected so the chat model can call its tools.
+model McpServer {
+  id               String       @id @default(uuid()) @db.Char(36)
+  userId           String       @db.VarChar(100)
+  name             String       @db.VarChar(50)
+  url              String       @db.VarChar(2048)
+  transport        McpTransport @default(http)
+  /// AES-256-GCM ciphertext of the request headers as JSON (see src/lib/server/mcp-servers-service.ts)
+  encryptedHeaders String?      @db.Text
+  enabled          Boolean      @default(true)
+  createdAt        DateTime     @default(now()) @db.Timestamp(3)
+  updatedAt        DateTime     @default(now()) @updatedAt @db.Timestamp(3)
+  user             User         @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "mcpServer_userId_user_id_fk")
+
+  @@unique([userId, name], map: "mcpServer_userId_name_unique")
+  @@map("mcpServer")
+}
+
 model Conversation {
   id                  String               @id @default(uuid()) @db.Char(36)
   agentId             String?              @db.Char(36)
@@ -219,10 +237,16 @@ model User {
   apiKeys                ApiKey[]
   conversationUsers      ConversationUser[]
   folders                Folder[]
+  mcpServers             McpServer[]
   messages               Message[]
   sharedConversations    SharedConversation[]
 
   @@map("user")
+}
+
+enum McpTransport {
+  http
+  sse
 }
 
 enum MessageRole {

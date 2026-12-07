@@ -13,7 +13,8 @@ const mocks = vi.hoisted(() => ({
   addConversationMessage: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
   getConversationMessage: vi.fn(),
   getLastSummary: vi.fn(async (): Promise<unknown> => null),
-  isChessEngineAvailable: vi.fn(() => false)
+  isChessEngineAvailable: vi.fn(() => false),
+  createMcpSession: vi.fn()
 }));
 
 vi.mock("ai", async (importOriginal) => {
@@ -38,6 +39,8 @@ vi.mock("$lib/server/chess/engine-pool", () => ({
   isChessEngineAvailable: mocks.isChessEngineAvailable,
   getEnginePool: vi.fn(() => null)
 }));
+
+vi.mock("$lib/server/mcp/mcp-tools", () => ({ createMcpSession: mocks.createMcpSession }));
 
 const { default: AIService } = await import("./ai-service");
 
@@ -108,6 +111,73 @@ describe("AIService.run", () => {
     ]);
     expect(options.messages).toEqual([user("u1", "user", "Hi")]);
     expect(options.temperature).toBeUndefined();
+  });
+
+  it("adds the tools of the user's MCP servers and closes the session when the stream ends", async () => {
+    const servers = [{ id: "s1", name: "My Notes" }] as never;
+    const close = vi.fn(async () => {});
+    mocks.createMcpSession.mockResolvedValue({
+      tools: { my_notes_search: { type: "dynamic" }, currentTime: { type: "dynamic" } },
+      servers: [{ name: "My Notes", prefix: "my_notes" }],
+      close
+    });
+
+    const run = (model: Model) =>
+      new AIService("anthropic" as never, "key").run(
+        [user("u1", "user", "Hi")],
+        model,
+        "user_1",
+        ...(Array(7).fill(undefined) as []),
+        servers
+      );
+    await run(MODEL);
+
+    expect(mocks.createMcpSession).toHaveBeenCalledWith(servers, {
+      reservedNames: expect.arrayContaining(["currentTime", "webSearch"])
+    });
+    const { options } = lastCall();
+    expect(Object.keys(options.tools)).toContain("my_notes_search");
+    // A built-in tool is never replaced by a server's.
+    expect(options.tools.currentTime).not.toEqual({ type: "dynamic" });
+    expect(options.system).toContain("## Connected Tool Servers");
+    expect(options.system).toContain("- My Notes: tools named `my_notes_...`");
+    expect(options.system).not.toContain("{{servers}}");
+    expect(options.system.indexOf("Connected Tool Servers")).toBeLessThan(
+      options.system.indexOf("</tool_use_guidelines>")
+    );
+
+    expect(close).not.toHaveBeenCalled();
+    for (const hook of ["onFinish", "onAbort"]) expect(options[hook]).toBe(close);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await options.onError({ error: new Error("provider failed") });
+    expect(close).toHaveBeenCalledOnce();
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
+
+    // Nothing is connected for a model that can't call tools.
+    mocks.createMcpSession.mockClear();
+    await run({ ...MODEL, supportsTools: false });
+    expect(mocks.createMcpSession).not.toHaveBeenCalled();
+    expect(lastCall().options.system).not.toContain("Connected Tool Servers");
+  });
+
+  it("closes the MCP session when the request can't be started", async () => {
+    const close = vi.fn(async () => {});
+    mocks.createMcpSession.mockResolvedValue({ tools: {}, servers: [], close });
+    mocks.streamText.mockImplementationOnce(() => {
+      throw new Error("bad request");
+    });
+
+    await expect(
+      new AIService("anthropic" as never, "key").run(
+        [user("u1", "user", "Hi")],
+        MODEL,
+        "user_1",
+        ...(Array(7).fill(undefined) as []),
+        [{ id: "s1" }] as never
+      )
+    ).rejects.toThrow("bad request");
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it("wraps agent instructions and omits tools for models without tool support", async () => {

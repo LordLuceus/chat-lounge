@@ -2,6 +2,7 @@ import corePrompt from "$lib/data/base_instructions.md?raw";
 import charPrompt from "$lib/data/character_prompt.txt?raw";
 import chessGuidelines from "$lib/data/chess_guidelines.md?raw";
 import imageGuidelines from "$lib/data/image_generation_guidelines.md?raw";
+import mcpGuidelines from "$lib/data/mcp_guidelines.md?raw";
 import baseToolGuidelines from "$lib/data/tool_use_guidelines.md?raw";
 import {
   collectFiles,
@@ -17,6 +18,8 @@ import {
   getLastSummary
 } from "$lib/server/conversations-service";
 import { isChessEngineAvailable } from "$lib/server/chess/engine-pool";
+import type { McpServerConfig } from "$lib/server/mcp-servers-service";
+import { createMcpSession, type McpSession } from "$lib/server/mcp/mcp-tools";
 import { createTools, type GenerateImageToolOptions } from "$lib/server/tools";
 import { getUser } from "$lib/server/users-service";
 import { AgentType, AIProvider, type DBMessage } from "$lib/types/db";
@@ -48,6 +51,7 @@ import {
   generateText,
   stepCountIs,
   streamText,
+  type ToolSet,
   type UIDataTypes,
   type UIMessage,
   type UIMessagePart,
@@ -127,7 +131,8 @@ class AIService {
     messageId?: string,
     thinking?: boolean,
     storageParts?: Array<{ type: "file"; key: string; mediaType: string; filename: string }>,
-    imageGeneration?: GenerateImageToolOptions
+    imageGeneration?: GenerateImageToolOptions,
+    mcpServers: McpServerConfig[] = []
   ) {
     const processedMessages = await this.preProcess(messages, model, userId, agent, conversationId);
 
@@ -136,7 +141,7 @@ class AIService {
     // and the chess tools when the server has a chess engine. Files are read
     // from the full conversation, so they can still be edited after the
     // messages that created them have been summarised away.
-    const tools = model.supportsTools
+    const builtInTools = model.supportsTools
       ? createTools({
           imageGeneration,
           chess: isChessEngineAvailable(),
@@ -144,16 +149,32 @@ class AIService {
         })
       : undefined;
 
-    const response = await this.getResponse(
-      processedMessages,
-      model,
-      await this.prepareSystemPrompt(agent, userId, {
-        imageGeneration: !!tools && "generateImage" in tools,
-        chess: !!tools && "analyzePosition" in tools
-      }),
-      thinking,
-      tools
-    );
+    // Tools from the user's MCP servers join the built-in ones. The session
+    // holds any connection a tool call opens and is closed when the stream ends.
+    const mcp =
+      builtInTools && mcpServers.length > 0
+        ? await createMcpSession(mcpServers, { reservedNames: Object.keys(builtInTools) })
+        : undefined;
+    const tools: ToolSet | undefined = builtInTools && { ...mcp?.tools, ...builtInTools };
+
+    let response;
+    try {
+      response = await this.getResponse(
+        processedMessages,
+        model,
+        await this.prepareSystemPrompt(agent, userId, {
+          imageGeneration: !!tools && "generateImage" in tools,
+          chess: !!tools && "analyzePosition" in tools,
+          mcpServers: mcp?.servers
+        }),
+        thinking,
+        tools,
+        mcp
+      );
+    } catch (error) {
+      await mcp?.close();
+      throw error;
+    }
 
     const stream = response.toUIMessageStreamResponse({
       onError: errorHandler,
@@ -210,7 +231,8 @@ class AIService {
     model: Model,
     system?: string,
     thinking?: boolean,
-    tools?: ReturnType<typeof createTools>
+    tools?: ToolSet,
+    mcp?: McpSession
   ) {
     const anthropicConfig = {
       thinking: thinking
@@ -232,6 +254,15 @@ class AIService {
       messages: await convertToModelMessages(messages, { tools, convertDataPart }),
       system,
       ...(tools && { tools, stopWhen: stepCountIs(20) }),
+      ...(mcp && {
+        onFinish: mcp.close,
+        onAbort: mcp.close,
+        // Setting onError replaces the SDK's own logging of the error.
+        onError: ({ error }: { error: unknown }) => {
+          console.error(error);
+          return mcp.close();
+        }
+      }),
       providerOptions: {
         google: this.GOOGLE_SETTINGS,
         openrouter: {
@@ -525,14 +556,28 @@ class AIService {
   private async prepareSystemPrompt(
     agent: Agent | undefined,
     userId: string,
-    { imageGeneration = false, chess = false }: { imageGeneration?: boolean; chess?: boolean } = {}
+    {
+      imageGeneration = false,
+      chess = false,
+      mcpServers = []
+    }: { imageGeneration?: boolean; chess?: boolean; mcpServers?: McpSession["servers"] } = {}
   ): Promise<string | undefined> {
     const user = await getUser(userId);
 
     if (!user) return corePrompt;
 
     // Guidelines for optional tools only make sense when the tool is offered.
-    const extraGuidelines = [imageGeneration && imageGuidelines, chess && chessGuidelines]
+    const extraGuidelines = [
+      imageGeneration && imageGuidelines,
+      chess && chessGuidelines,
+      mcpServers.length > 0 &&
+        mcpGuidelines.replace(
+          "{{servers}}",
+          mcpServers
+            .map(({ name, prefix }) => `- ${name}: tools named \`${prefix}_...\``)
+            .join("\n")
+        )
+    ]
       .filter((guidelines): guidelines is string => !!guidelines)
       .map((guidelines) => guidelines.trim());
     const toolGuidelines =

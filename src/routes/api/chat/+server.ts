@@ -4,6 +4,7 @@ import { getApiKeys } from "$lib/server/api-keys-service";
 import { getConversation, updateConversation } from "$lib/server/conversations-service";
 import { isYouTubeUrl } from "$lib/helpers/youtube";
 import { selectImageModel } from "$lib/server/image-models";
+import { getEnabledMcpServers } from "$lib/server/mcp-servers-service";
 import { getModel } from "$lib/server/models-service";
 import { getPresignedUrl } from "$lib/server/r2-storage";
 import { getUser } from "$lib/server/users-service";
@@ -160,6 +161,9 @@ export const POST = (async ({ locals, request }) => {
     }
   }
 
+  // Tools from the MCP servers the user connected, for models that can call tools.
+  const mcpServers = model.supportsTools ? await getEnabledMcpServers(userId) : [];
+
   const aiService = new AIService(model.provider as AIProvider, apiKey.key);
 
   return aiService.run(
@@ -172,6 +176,7 @@ export const POST = (async ({ locals, request }) => {
     messageId,
     thinking,
     storageParts,
-    imageGeneration
+    imageGeneration,
+    mcpServers
   );
 }) satisfies RequestHandler;

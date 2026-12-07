@@ -7,12 +7,15 @@
 
   const { part }: Props = $props();
 
+  // Tools from the user's MCP servers arrive as "dynamic-tool" parts that
+  // carry their name; built-in tools have it in the part type.
   const isTool = $derived(
-    part.type.startsWith("tool-") && part.type !== "tool-call" && part.type !== "tool-result"
+    part.type === "dynamic-tool" ||
+      (part.type.startsWith("tool-") && part.type !== "tool-call" && part.type !== "tool-result")
   );
 
   const toolName = $derived(
-    isTool && typeof part.type === "string" ? part.type.replace("tool-", "") : ""
+    part.type === "dynamic-tool" ? part.toolName : isTool ? part.type.replace("tool-", "") : ""
   );
 
   const toolInput = $derived(isTool && "input" in part ? part.input : null);
@@ -20,6 +23,10 @@
   const toolOutput = $derived(isTool && "output" in part ? part.output : null);
 
   const hasOutput = $derived(isTool && "state" in part && part.state === "output-available");
+
+  const errorText = $derived(
+    isTool && "state" in part && part.state === "output-error" ? part.errorText : ""
+  );
 </script>
 
 {#if isTool}
@@ -43,6 +50,13 @@
             <pre class="tool-content">{typeof toolOutput === "string"
                 ? toolOutput
                 : JSON.stringify(toolOutput, null, 2)}</pre>
+          </details>
+        {/if}
+
+        {#if errorText}
+          <details>
+            <summary>View error</summary>
+            <pre class="tool-content">{errorText}</pre>
           </details>
         {/if}
       </div>

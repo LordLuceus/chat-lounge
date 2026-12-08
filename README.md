@@ -157,6 +157,7 @@ Required environment variables (see `.env.example`):
 - API keys for AI providers are entered by each user in Settings and stored encrypted in the database
 - `CHESS_ENGINE_PATH` (optional): path to a Stockfish binary for the chess analysis tools; when unset, `stockfish` on the PATH is used if present, otherwise the tools are not offered. The Docker image installs it
 - `MCP_ALLOW_PRIVATE_HOSTS` (optional): users can connect their own MCP servers in Settings. By default the app only connects to public `https` addresses, so that a user cannot point it at your database, your internal network or a cloud metadata endpoint. Set this to `true` only if every user of your deployment is trusted and you want MCP servers on your own network (or plain `http`) to work
+- `ORIGIN` (recommended in production): the public address of the app, e.g. `https://chat.example.com`. MCP servers that sign in with OAuth send users back to `<origin>/api/mcp-servers/oauth/callback`, and the app works out its origin from the incoming request; behind a reverse proxy that changes the host or protocol, set `ORIGIN` so that address is right
 
 ## Contributing
 

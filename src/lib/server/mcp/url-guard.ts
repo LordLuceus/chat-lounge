@@ -14,7 +14,7 @@ import { Agent, fetch as undiciFetch } from "undici";
  * The check happens where the connection is made, on the addresses DNS
  * actually returned for it, so a hostname that resolves to a public address
  * when saved and a private one later gets no further than one that was
- * private all along. Redirects are refused by the MCP transport.
+ * private all along. Redirects are never followed automatically.
  *
  * Development, and deployments that set `MCP_ALLOW_PRIVATE_HOSTS=true`
  * (self-hosters running MCP servers on their own network, where every user
@@ -146,6 +146,7 @@ export function publicLookup(
 }
 
 const CONNECT_TIMEOUT_MS = 10_000;
+const NULL_BODY_STATUS = new Set([101, 204, 205, 304]);
 
 let publicAgent: Agent | undefined;
 let openAgent: Agent | undefined;
@@ -178,13 +179,24 @@ export function createMcpFetch(allowPrivate = privateHostsAllowed()): typeof fet
       }
     }
 
-    return undiciFetch(
+    const response = await undiciFetch(
       input as never,
       {
         ...init,
-        redirect: "error",
+        // "manual" hands a redirect back to the caller, whose next request
+        // comes through here again; nothing is ever followed unseen.
+        redirect: init?.redirect === "manual" ? "manual" : "error",
         dispatcher: agent(allowPrivate)
       } as never
     );
-  }) as unknown as typeof fetch;
+
+    // undici has its own Response class. Callers check `instanceof Response`
+    // against the global one, so hand the same response back as that.
+    const hasBody = response.body !== null && !NULL_BODY_STATUS.has(response.status);
+    return new Response(hasBody ? (response.body as unknown as BodyInit) : null, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: [...response.headers] as [string, string][]
+    });
+  }) as typeof fetch;
 }

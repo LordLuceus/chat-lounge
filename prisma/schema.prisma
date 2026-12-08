@@ -72,6 +72,9 @@ model McpServer {
   transport        McpTransport @default(http)
   /// AES-256-GCM ciphertext of the request headers as JSON (see src/lib/server/mcp-servers-service.ts)
   encryptedHeaders String?      @db.Text
+  authType         McpAuthType  @default(headers)
+  /// AES-256-GCM ciphertext of the OAuth state as JSON: client, tokens, pending sign-in (see src/lib/server/mcp-servers-service.ts)
+  encryptedOAuth   String?      @db.MediumText
   enabled          Boolean      @default(true)
   createdAt        DateTime     @default(now()) @db.Timestamp(3)
   updatedAt        DateTime     @default(now()) @updatedAt @db.Timestamp(3)
@@ -242,6 +245,11 @@ model User {
   sharedConversations    SharedConversation[]
 
   @@map("user")
+}
+
+enum McpAuthType {
+  headers
+  oauth
 }
 
 enum McpTransport {

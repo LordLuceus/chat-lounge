@@ -40,8 +40,9 @@
     <p>
       Connect your own tools to the AI with the Model Context Protocol. Add the address of a remote
       MCP server, such as one for your issue tracker, notes or database, and its tools become
-      available in your conversations with any model that supports tools. Only connect servers you
-      trust: the AI can call their tools on your behalf, and what they return is sent to the model.
+      available in your conversations with any model that supports tools. Servers can be
+      authenticated with a key or by signing in with OAuth. Only connect servers you trust: the AI
+      can call their tools on your behalf, and what they return is sent to the model.
     </p>
 
     <McpServerManager servers={data?.mcpServers ?? []} />

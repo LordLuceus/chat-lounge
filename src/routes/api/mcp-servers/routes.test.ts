@@ -17,6 +17,11 @@ const mocks = vi.hoisted(() => {
     updateMcpServer: vi.fn(),
     deleteMcpServer: vi.fn(),
     getMcpServer: vi.fn(),
+    disconnectMcpOAuth: vi.fn(),
+    startMcpOAuth: vi.fn(),
+    finishMcpOAuth: vi.fn(),
+    cancelMcpOAuth: vi.fn(),
+    McpOAuthError: class McpOAuthError extends Error {},
     testMcpServer: vi.fn(),
     clearMcpToolCache: vi.fn()
   };
@@ -27,6 +32,17 @@ vi.mock("$lib/server/mcp/mcp-tools", () => ({
   clearMcpToolCache: mocks.clearMcpToolCache
 }));
 
+vi.mock("$lib/server/mcp/oauth", () => ({
+  startMcpOAuth: mocks.startMcpOAuth,
+  finishMcpOAuth: mocks.finishMcpOAuth,
+  cancelMcpOAuth: mocks.cancelMcpOAuth,
+  McpOAuthError: mocks.McpOAuthError,
+  serverIdFromState: (state: string) => state.split(".")[0] || null
+}));
+
+const start = await import("./[id]/oauth/start/+server");
+const disconnect = await import("./[id]/oauth/disconnect/+server");
+const callback = await import("./oauth/callback/+server");
 const list = await import("./+server");
 const byId = await import("./[id]/+server");
 const test = await import("./[id]/test/+server");
@@ -43,6 +59,13 @@ describe("/api/mcp-servers", () => {
     await expect(byId.PATCH(event)).rejects.toMatchObject({ status: 401 });
     await expect(byId.DELETE(event)).rejects.toMatchObject({ status: 401 });
     await expect(test.POST(event)).rejects.toMatchObject({ status: 401 });
+    await expect(start.POST(event)).rejects.toMatchObject({ status: 401 });
+    await expect(disconnect.POST(event)).rejects.toMatchObject({ status: 401 });
+    // The callback is a page the browser lands on: it goes to the sign-in page.
+    await expect(callback.GET(event)).rejects.toMatchObject({
+      status: 303,
+      location: "/auth/sign-in"
+    });
     for (const mock of Object.values(mocks)) {
       if (vi.isMockFunction(mock)) expect(mock).not.toHaveBeenCalled();
     }
@@ -113,5 +136,103 @@ describe("/api/mcp-servers", () => {
     mocks.getMcpServer.mockResolvedValue(null);
     await expect(test.POST(event())).rejects.toMatchObject({ status: 404 });
     expect(mocks.testMcpServer).toHaveBeenCalledOnce();
+  });
+});
+
+describe("MCP OAuth routes", () => {
+  const OAUTH = { ...SERVER, authType: "oauth" };
+  const startEvent = () =>
+    requestEvent({
+      params: { id: "s1" },
+      method: "POST",
+      url: "https://chat.example.com/api/mcp-servers/s1/oauth/start"
+    });
+  const callbackEvent = (query: string, userId: string | null = "user_1") =>
+    requestEvent({
+      userId,
+      url: `https://chat.example.com/api/mcp-servers/oauth/callback?${query}`
+    });
+  /** Where the callback sent the browser, as [path, query]. */
+  const landing = async (query: string) => {
+    const redirect = await callback.GET(callbackEvent(query)).catch((thrown) => thrown);
+    expect(redirect.status).toBe(303);
+    const url = new URL(redirect.location, "https://chat.example.com");
+    return [url.pathname, Object.fromEntries(url.searchParams)];
+  };
+
+  it("starts a sign-in with this site's callback address", async () => {
+    mocks.getMcpServer.mockResolvedValue(OAUTH);
+    mocks.startMcpOAuth.mockResolvedValue("https://auth.example.com/authorize?x=1");
+
+    expect(await (await start.POST(startEvent())).json()).toEqual({
+      url: "https://auth.example.com/authorize?x=1"
+    });
+    expect(mocks.startMcpOAuth).toHaveBeenCalledWith(
+      OAUTH,
+      "https://chat.example.com/api/mcp-servers/oauth/callback"
+    );
+  });
+
+  it("only starts a sign-in for the user's own OAuth servers", async () => {
+    mocks.getMcpServer.mockResolvedValue(null);
+    await expect(start.POST(startEvent())).rejects.toMatchObject({ status: 404 });
+    mocks.getMcpServer.mockResolvedValue({ ...SERVER, authType: "headers" });
+    await expect(start.POST(startEvent())).rejects.toMatchObject({ status: 404 });
+    expect(mocks.startMcpOAuth).not.toHaveBeenCalled();
+
+    mocks.getMcpServer.mockResolvedValue(OAUTH);
+    mocks.startMcpOAuth.mockRejectedValue(new mocks.McpOAuthError("No registration"));
+    await expect(start.POST(startEvent())).rejects.toMatchObject({
+      status: 502,
+      body: { message: "No registration" }
+    });
+  });
+
+  it("signs out", async () => {
+    mocks.disconnectMcpOAuth.mockResolvedValue(OAUTH);
+    const event = requestEvent({ params: { id: "s1" }, method: "POST" });
+    expect(await (await disconnect.POST(event)).json()).toEqual(OAUTH);
+    expect(mocks.disconnectMcpOAuth).toHaveBeenCalledWith("user_1", "s1");
+    expect(mocks.clearMcpToolCache).toHaveBeenCalledWith("s1");
+
+    mocks.disconnectMcpOAuth.mockResolvedValue(null);
+    await expect(disconnect.POST(event)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("completes the sign-in on the callback and returns to Settings", async () => {
+    mocks.getMcpServer.mockResolvedValue(OAUTH);
+    mocks.finishMcpOAuth.mockResolvedValue(undefined);
+
+    expect(await landing("code=abc&state=s1.random")).toEqual([
+      "/settings",
+      { mcp_connected: "s1" }
+    ]);
+    expect(mocks.getMcpServer).toHaveBeenCalledWith("user_1", "s1");
+    expect(mocks.finishMcpOAuth).toHaveBeenCalledWith(OAUTH, "abc", "s1.random");
+    expect(mocks.clearMcpToolCache).toHaveBeenCalledWith("s1");
+  });
+
+  it("reports a refused or failed sign-in without exchanging anything", async () => {
+    mocks.getMcpServer.mockResolvedValue(OAUTH);
+
+    expect(await landing("error=access_denied&error_description=User+said+no&state=s1.x")).toEqual([
+      "/settings",
+      { mcp_error: "Notes didn't complete the sign-in: User said no" }
+    ]);
+    expect(mocks.cancelMcpOAuth).toHaveBeenCalledWith(OAUTH);
+    expect(mocks.finishMcpOAuth).not.toHaveBeenCalled();
+
+    mocks.finishMcpOAuth.mockRejectedValue(new mocks.McpOAuthError("This sign-in has expired."));
+    expect(await landing("code=abc&state=s1.x")).toEqual([
+      "/settings",
+      { mcp_error: "Couldn't sign in to Notes: This sign-in has expired." }
+    ]);
+
+    // A state for a server that isn't this user's.
+    mocks.getMcpServer.mockResolvedValue(null);
+    mocks.finishMcpOAuth.mockClear();
+    const [, query] = await landing("code=abc&state=other.x");
+    expect(query).toHaveProperty("mcp_error");
+    expect(mocks.finishMcpOAuth).not.toHaveBeenCalled();
   });
 });

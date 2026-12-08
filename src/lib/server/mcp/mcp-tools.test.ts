@@ -31,6 +31,9 @@ const connect: McpConnect = (server) =>
 
 const config = (server: TestMcpServer, overrides: Partial<McpServerConfig> = {}) => ({
   id: "s1",
+  userId: "u1",
+  authType: "headers" as const,
+  oauthConnected: false,
   name: "My Notes",
   url: server.url,
   transport: "http" as const,

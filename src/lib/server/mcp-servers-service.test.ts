@@ -42,7 +42,8 @@ describe("mcp-servers-service", () => {
       url: "https://notes.example.com/mcp",
       transport: "http",
       enabled: true,
-      headerNames: ["Authorization"]
+      headerNames: ["Authorization"],
+      authType: "headers"
     });
 
     expect(stored()[0].encryptedHeaders).toMatch(/^enc:v1:/);
@@ -158,6 +159,91 @@ describe("mcp-servers-service", () => {
     const b = await createMcpServer("u1", input({ name: "B" }));
     await expect(updateMcpServer("u1", b.id, { name: "a" })).rejects.toMatchObject({ status: 409 });
     await expect(updateMcpServer("u1", b.id, { name: "B" })).resolves.toMatchObject({ name: "B" });
+  });
+
+  it("saves a pre-registered OAuth client without ever listing its secret", async () => {
+    const created = await createMcpServer("u1", {
+      name: "Tracker",
+      url: "https://tracker.example.com/mcp",
+      authType: "oauth",
+      // Headers make no sense with OAuth and are dropped.
+      headers: { Authorization: "Bearer ignored" },
+      oauthClient: {
+        clientId: " my-client ",
+        clientSecret: "s3cret-value",
+        issuer: "https://auth.example.com/",
+        scope: "read write"
+      }
+    });
+
+    expect(created).toMatchObject({
+      authType: "oauth",
+      headerNames: [],
+      oauth: {
+        connected: false,
+        clientId: "my-client",
+        hasClientSecret: true,
+        issuer: "https://auth.example.com",
+        scope: "read write"
+      }
+    });
+    expect(JSON.stringify(created)).not.toContain("s3cret-value");
+    expect(stored()[0].encryptedHeaders).toBeNull();
+    expect(stored()[0].encryptedOAuth).toMatch(/^enc:v1:/);
+    expect(JSON.stringify(stored())).not.toContain("s3cret-value");
+    // Not usable in a chat until the user has signed in.
+    expect(await getEnabledMcpServers("u1")).toEqual([]);
+
+    // Editing other fields, or the client without a new secret, keeps the secret.
+    const edited = await updateMcpServer("u1", created.id, {
+      oauthClient: { clientId: "my-client", issuer: "https://auth.example.com", scope: "read" }
+    });
+    expect(edited?.oauth).toMatchObject({ hasClientSecret: true, scope: "read" });
+
+    // A different client ID does not inherit the old client's secret.
+    const swapped = await updateMcpServer("u1", created.id, {
+      oauthClient: { clientId: "another-client" }
+    });
+    expect(swapped?.oauth).toEqual({
+      connected: false,
+      clientId: "another-client",
+      hasClientSecret: false,
+      issuer: undefined,
+      scope: undefined
+    });
+
+    expect((await updateMcpServer("u1", created.id, { oauthClient: null }))?.oauth).toMatchObject({
+      clientId: undefined,
+      hasClientSecret: false
+    });
+  });
+
+  it.each([
+    [{ clientId: "id", clientSecret: "secret" }, /issuer URL/],
+    [{ clientSecret: "secret" }, /Enter the client ID/],
+    [{ clientId: "has space" }, /unsupported characters/],
+    [{ clientId: "id", issuer: "http://auth.example.com" }, /Issuer URL: .*https/],
+    [{ clientId: "id", issuer: "https://10.0.0.1" }, /Issuer URL: .*private or local/],
+    [{ clientId: "id", scope: 'bad"scope' }, /scope contains unsupported/],
+    [{ clientId: "x".repeat(600) }, /too long/],
+    ["my-client", /as an object/]
+  ])("rejects the OAuth client %j", async (oauthClient, message) => {
+    const attempt = () =>
+      createMcpServer("u1", {
+        name: "Tracker",
+        url: "https://tracker.example.com/mcp",
+        authType: "oauth",
+        oauthClient
+      });
+    await expect(attempt()).rejects.toThrow(McpServerError);
+    await expect(attempt()).rejects.toThrow(message);
+    expect(stored()).toHaveLength(0);
+  });
+
+  it("rejects an unknown authentication type", async () => {
+    await expect(createMcpServer("u1", input({ authType: "basic" }))).rejects.toThrow(
+      /authentication type/
+    );
   });
 
   it("deletes a server", async () => {

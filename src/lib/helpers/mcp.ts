@@ -7,11 +7,19 @@
 export const MCP_TRANSPORTS = ["http", "sse"] as const;
 export type McpTransport = (typeof MCP_TRANSPORTS)[number];
 
+export const MCP_AUTH_TYPES = ["headers", "oauth"] as const;
+/** How a server is authenticated: saved request headers (or nothing), or an OAuth sign-in. */
+export type McpAuthType = (typeof MCP_AUTH_TYPES)[number];
+
+/** Where OAuth providers send the user back to after they sign in. */
+export const MCP_OAUTH_CALLBACK_PATH = "/api/mcp-servers/oauth/callback";
+
 export const MAX_MCP_SERVERS = 10;
 export const MAX_MCP_NAME_LENGTH = 50;
 export const MAX_MCP_URL_LENGTH = 2048;
 export const MAX_MCP_HEADERS = 10;
 export const MAX_MCP_HEADER_VALUE_LENGTH = 2048;
+export const MAX_MCP_OAUTH_FIELD_LENGTH = 512;
 
 /** A user's MCP server as the browser sees it: header values never leave the server. */
 export interface McpServerSummary {
@@ -22,6 +30,32 @@ export interface McpServerSummary {
   enabled: boolean;
   /** Names of the saved request headers, e.g. `["Authorization"]`. */
   headerNames: string[];
+  authType: McpAuthType;
+  /** Set for servers that use OAuth. Tokens and the client secret never leave the server. */
+  oauth?: McpOAuthSummary;
+}
+
+export interface McpOAuthSummary {
+  /** Whether the user has signed in and the server can be used. */
+  connected: boolean;
+  /** The pre-registered client, when the user entered one. */
+  clientId?: string;
+  hasClientSecret: boolean;
+  issuer?: string;
+  scope?: string;
+}
+
+/**
+ * A client the user registered with the OAuth provider themselves, for
+ * servers that don't let apps register on their own.
+ */
+export interface McpOAuthClientInput {
+  clientId: string;
+  /** Left out when editing to keep the saved secret. */
+  clientSecret?: string;
+  /** The provider's issuer URL. Required with a secret, which is only ever sent there. */
+  issuer?: string;
+  scope?: string;
 }
 
 export interface McpToolSummary {

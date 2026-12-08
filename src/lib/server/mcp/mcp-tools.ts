@@ -1,5 +1,6 @@
 import { mcpToolPrefix, type McpTestResult } from "$lib/helpers/mcp";
 import type { McpServerConfig } from "$lib/server/mcp-servers-service";
+import { createMcpOAuthProvider } from "$lib/server/mcp/oauth";
 import { createMcpFetch } from "$lib/server/mcp/url-guard";
 import { createMCPClient, type ListToolsResult, type MCPClient } from "@ai-sdk/mcp";
 import { dynamicTool, jsonSchema, type ToolSet } from "ai";
@@ -42,6 +43,8 @@ const connectToServer: McpConnect = (server) =>
       type: server.transport,
       url: server.url,
       headers: server.headers,
+      // Sends the user's access token, refreshing it when it has expired.
+      ...(server.authType === "oauth" && { authProvider: createMcpOAuthProvider(server) }),
       redirect: "error",
       fetch: createMcpFetch()
     },
@@ -298,6 +301,9 @@ export async function testMcpServer(
   connect: McpConnect = connectToServer
 ): Promise<McpTestResult> {
   clearMcpToolCache(server.id);
+  if (server.authType === "oauth" && !server.oauthConnected) {
+    return { ok: false, message: "Sign in to this server first" };
+  }
   const connection = new ServerConnection(server, connect);
   try {
     const definitions = await connection.getDefinitions();

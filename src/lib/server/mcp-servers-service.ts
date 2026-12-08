@@ -51,8 +51,12 @@ export interface McpServerConfig {
 export interface McpOAuthState {
   /** A client the user registered with the provider themselves. */
   preset?: { clientId: string; clientSecret?: string; issuer?: string; scope?: string };
-  /** The client this app registered with the provider on its own. */
+  /**
+   * The client this app uses on its own: one it registered with the provider,
+   * or, with `clientIsDocument`, the address of its client metadata document.
+   */
   client?: OAuthClientInformation;
+  clientIsDocument?: boolean;
   tokens?: OAuthTokens;
   /** The authorization server the client and tokens belong to. */
   authorizationServer?: OAuthAuthorizationServerInformation;

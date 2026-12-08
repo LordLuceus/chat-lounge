@@ -163,6 +163,65 @@ describe("MCP OAuth sign-in", () => {
     expect(await callWhoami(unregistered)).toBe("alice");
   });
 
+  it("identifies itself by its metadata document where the server has no registration", async () => {
+    await server.close();
+    server = await startMcpServer(TOOLS, {
+      oauth: { registration: false, metadataDocuments: true }
+    });
+    const documentUrl = "http://localhost:5173/api/mcp-servers/oauth/client.json";
+
+    const id = await add();
+    const url = await signIn(id);
+
+    expect(url.searchParams.get("client_id")).toBe(documentUrl);
+    expect(url.searchParams.get("redirect_uri")).toBe(CALLBACK);
+    expect(server.oauth.requests).not.toContain("POST /register");
+    expect(server.oauth.tokenRequests.at(-1)).toMatchObject({ client_id: documentUrl });
+    expect(await oauthState(id)).toMatchObject({
+      client: { client_id: documentUrl },
+      clientIsDocument: true
+    });
+    expect(await callWhoami(id)).toBe("alice");
+
+    // Refreshing uses the same client.
+    server.oauth.expireAccessTokens();
+    clearMcpToolCache();
+    expect(await callWhoami(id)).toBe("alice");
+    expect(server.oauth.tokenRequests.at(-1)).toMatchObject({
+      grant_type: "refresh_token",
+      client_id: documentUrl
+    });
+
+    // Signing in again from another address of the app uses that address's document.
+    const moved = await startMcpOAuth(
+      await config(id),
+      "http://chat.test/api/mcp-servers/oauth/callback"
+    );
+    expect(new URL(moved!).searchParams.get("client_id")).toBe(
+      "http://chat.test/api/mcp-servers/oauth/client.json"
+    );
+  });
+
+  it("prefers registering where the server offers both", async () => {
+    await server.close();
+    server = await startMcpServer(TOOLS, { oauth: { metadataDocuments: true } });
+    const url = await signIn(await add());
+    expect(url.searchParams.get("client_id")).toMatch(/^dyn-/);
+  });
+
+  it("publishes a document that matches what it tells the server", async () => {
+    const { clientMetadataDocument } = await import("./oauth");
+    expect(clientMetadataDocument("https://chat.example.com")).toEqual({
+      client_id: "https://chat.example.com/api/mcp-servers/oauth/client.json",
+      client_name: "ChatLounge",
+      client_uri: "https://chat.example.com",
+      redirect_uris: ["https://chat.example.com/api/mcp-servers/oauth/callback"],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none"
+    });
+  });
+
   it("sends a client secret only to the issuer it was entered for", async () => {
     await server.close();
     server = await startMcpServer(TOOLS, {

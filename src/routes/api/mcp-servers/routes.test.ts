@@ -37,12 +37,14 @@ vi.mock("$lib/server/mcp/oauth", () => ({
   finishMcpOAuth: mocks.finishMcpOAuth,
   cancelMcpOAuth: mocks.cancelMcpOAuth,
   McpOAuthError: mocks.McpOAuthError,
-  serverIdFromState: (state: string) => state.split(".")[0] || null
+  serverIdFromState: (state: string) => state.split(".")[0] || null,
+  clientMetadataDocument: (origin: string) => ({ client_id: `${origin}/client.json` })
 }));
 
 const start = await import("./[id]/oauth/start/+server");
 const disconnect = await import("./[id]/oauth/disconnect/+server");
 const callback = await import("./oauth/callback/+server");
+const clientDocument = await import("./oauth/client.json/+server");
 const list = await import("./+server");
 const byId = await import("./[id]/+server");
 const test = await import("./[id]/test/+server");
@@ -186,6 +188,18 @@ describe("MCP OAuth routes", () => {
       status: 502,
       body: { message: "No registration" }
     });
+  });
+
+  it("publishes the client metadata document to anyone, for this site's address", async () => {
+    const response = await clientDocument.GET(
+      requestEvent({
+        userId: null,
+        url: "https://chat.example.com/api/mcp-servers/oauth/client.json"
+      })
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(await response.json()).toEqual({ client_id: "https://chat.example.com/client.json" });
   });
 
   it("signs out", async () => {

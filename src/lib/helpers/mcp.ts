@@ -14,6 +14,12 @@ export type McpAuthType = (typeof MCP_AUTH_TYPES)[number];
 /** Where OAuth providers send the user back to after they sign in. */
 export const MCP_OAUTH_CALLBACK_PATH = "/api/mcp-servers/oauth/callback";
 
+/**
+ * Where this app publishes its client metadata document. For OAuth providers
+ * that identify clients this way, the document's address is the client ID.
+ */
+export const MCP_OAUTH_CLIENT_PATH = "/api/mcp-servers/oauth/client.json";
+
 export const MAX_MCP_SERVERS = 10;
 export const MAX_MCP_NAME_LENGTH = 50;
 export const MAX_MCP_URL_LENGTH = 2048;

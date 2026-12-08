@@ -21,6 +21,8 @@ export interface TestOAuthOptions {
   registration?: boolean;
   /** A pre-registered client, the only one accepted when registration is off. */
   client?: { id: string; secret?: string };
+  /** Whether clients can identify themselves by the address of a metadata document. Default false. */
+  metadataDocuments?: boolean;
   /** Overrides for the authorization server metadata. */
   metadata?: Record<string, unknown>;
 }
@@ -119,6 +121,7 @@ export async function startMcpServer(
         response_types_supported: ["code"],
         code_challenge_methods_supported: ["S256"],
         token_endpoint_auth_methods_supported: ["none", "client_secret_post"],
+        ...(oauthOptions?.metadataDocuments && { client_id_metadata_document_supported: true }),
         ...oauthOptions?.metadata
       });
     } else if (path === "/register" && req.method === "POST") {
@@ -133,7 +136,12 @@ export async function startMcpServer(
       const form = Object.fromEntries(new URLSearchParams(body));
       oauth.tokenRequests.push(form);
 
-      if (!clients.has(form.client_id) || clients.get(form.client_id) !== form.client_secret) {
+      // A client known by its metadata document is public: an address, no secret.
+      const known =
+        oauthOptions?.metadataDocuments && /^https?:/.test(form.client_id ?? "")
+          ? form.client_secret === undefined
+          : clients.has(form.client_id) && clients.get(form.client_id) === form.client_secret;
+      if (!known) {
         send(res, 401, { error: "invalid_client" });
       } else if (form.grant_type === "authorization_code") {
         const issued = codes.get(form.code);

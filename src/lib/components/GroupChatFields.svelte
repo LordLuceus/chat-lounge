@@ -180,8 +180,10 @@
     <input type="radio" name="{uid}-mode" value="autonomous" bind:group={discussionMode} />
     <span>
       <strong>Autonomous discussion</strong>: after your message the agents carry on between
-      themselves, with the app choosing who speaks next, until the discussion winds down or the
-      limit below is reached. Uses more of your API credit per message.
+      themselves. After each reply a small moderator model picks who speaks next, or ends the
+      discussion when it has run its course; it is the model used for conversation titles, from the
+      provider of the model selected in the conversation. The discussion also pauses at the limit
+      below. Uses more of your API credit per message.
     </span>
   </label>
 

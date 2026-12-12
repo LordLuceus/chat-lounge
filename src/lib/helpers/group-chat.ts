@@ -249,7 +249,9 @@ export function buildNextSpeakerPrompt(
     "Pick the participant with the most reason to speak now: someone who was addressed or asked a question, whose expertise fits, who would add something new or disagree, or who hasn't spoken for a while.",
     lastSpeaker && `${lastSpeaker} has just spoken and can't be picked.`,
     !required &&
-      `Answer ${NEXT_SPEAKER_USER} when the discussion has reached a natural stopping point, the participants are waiting for ${userName} to answer or decide something, or they have started repeating themselves.`
+      `Answer ${NEXT_SPEAKER_USER} only when the discussion has reached a natural stopping point, the participants are waiting for ${userName} to answer or decide something, or they have started repeating themselves.`,
+    !required &&
+      `Don't answer ${NEXT_SPEAKER_USER} before the other participants have had a chance to respond to ${userName}'s latest message, unless it was clearly meant for one participant only.`
   ].filter(Boolean);
 
   return [
@@ -261,23 +263,50 @@ export function buildNextSpeakerPrompt(
   ].join("\n\n");
 }
 
-/** Reads the moderator's answer; null when it names nobody (or the user). */
+export type NextSpeakerAnswer<T extends GroupParticipant> =
+  | { kind: "agent"; agent: T }
+  /** The moderator handed the conversation back to the user. */
+  | { kind: "user" }
+  /** No usable answer: nobody named, or more than one. */
+  | { kind: "unclear" };
+
+/**
+ * Reads the moderator's answer. Only an answer that is exactly USER hands the
+ * conversation back; anything that doesn't name one participant is unclear,
+ * which is not a decision to stop.
+ */
 export function parseNextSpeaker<T extends GroupParticipant>(
   answer: string,
   participants: T[]
-): T | null {
+): NextSpeakerAnswer<T> {
   const cleaned = answer
     .trim()
     .replace(/^[\s"'“”`*[\]@-]+|[\s"'“”`*[\].!-]+$/g, "")
     .toLowerCase();
-  if (!cleaned || cleaned === NEXT_SPEAKER_USER.toLowerCase()) return null;
+  if (cleaned === NEXT_SPEAKER_USER.toLowerCase()) return { kind: "user" };
 
   const exact = participants.find((agent) => agent.name.trim().toLowerCase() === cleaned);
-  if (exact) return exact;
+  if (exact) return { kind: "agent", agent: exact };
 
   // A chattier answer ("Next: Ada") still counts when it names exactly one participant.
-  const named = participants.filter((agent) => cleaned.includes(agent.name.trim().toLowerCase()));
-  return named.length === 1 ? named[0] : null;
+  const named = participants.filter(
+    (agent) => cleaned && cleaned.includes(agent.name.trim().toLowerCase())
+  );
+  return named.length === 1 ? { kind: "agent", agent: named[0] } : { kind: "unclear" };
+}
+
+/**
+ * How the next speaker was arrived at: `chosen` by the moderator model,
+ * `handed_back` to the user by it, or `rotation`, the next agent in speaking
+ * order because the moderator couldn't be asked or gave no usable answer.
+ */
+export type NextSpeakerReason = "chosen" | "handed_back" | "rotation";
+
+export interface NextSpeakerResult {
+  agentId: string | null;
+  reason: NextSpeakerReason;
+  /** The model that was asked, when one was. */
+  moderatorModel?: string;
 }
 
 /** A default name for a new group conversation, until it gets a generated title. */

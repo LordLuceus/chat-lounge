@@ -3,7 +3,8 @@ import {
   getConversationMessages,
   getMessageSpeaker,
   nextInRotation,
-  parseNextSpeaker
+  parseNextSpeaker,
+  type NextSpeakerResult
 } from "$lib/helpers";
 import AIService from "$lib/server/ai-service";
 import { getApiKey } from "$lib/server/api-keys-service";
@@ -16,12 +17,17 @@ import { error, json, type RequestHandler } from "@sveltejs/kit";
 
 /**
  * Chooses which agent speaks next in a group conversation, for the autonomous
- * discussion mode: a small model reads the recent conversation and names a
- * participant, or hands the conversation back to the user (`agentId: null`).
- * With `required` somebody always speaks, which is what the first turn after
- * the user's message needs. The agent who spoke last is never chosen, and if
- * the model can't be asked or gives no usable answer the discussion stops,
- * or, when somebody must speak, the next agent in speaking order does.
+ * discussion mode. A small "moderator" model reads the recent conversation and
+ * names a participant, or hands the conversation back to the user
+ * (`agentId: null`, reason `handed_back`): the utility model of the provider
+ * of the conversation's model, whatever models the agents themselves use.
+ *
+ * Only that explicit answer ends a discussion. When the moderator can't be
+ * asked (no model or key), fails, gives no usable answer or names the agent
+ * who has just spoken, the next agent in speaking order goes (reason
+ * `rotation`); the chat's turn limit bounds the discussion either way. With
+ * `required` somebody always speaks, which is what the first turn after the
+ * user's message needs.
  */
 export const POST = (async ({ locals, params, request }) => {
   const { userId } = locals.auth();
@@ -44,9 +50,9 @@ export const POST = (async ({ locals, params, request }) => {
     !pending && last?.role === "assistant"
       ? participants.find((agent) => agent.id === getMessageSpeaker(last)?.agentId)
       : undefined;
-  const fallback = required ? (nextInRotation(participants, lastSpeaker?.id) ?? null) : null;
+  const inRotation = nextInRotation(participants, lastSpeaker?.id);
 
-  let chosen = null;
+  let result: NextSpeakerResult = { agentId: inRotation?.id ?? null, reason: "rotation" };
   try {
     const model = conversation.modelId ? await getModel(conversation.modelId) : null;
     const apiKey = model && (await getApiKey(userId, model.provider as AIProvider));
@@ -57,23 +63,29 @@ export const POST = (async ({ locals, params, request }) => {
       const transcript = buildTranscript(messages, userName);
       if (pending) transcript.push({ speaker: `${userName} (user)`, content: pending });
 
-      const answer = await new AIService(
-        apiKey.provider as AIProvider,
-        apiKey.key
-      ).chooseNextSpeaker(
-        participants,
-        transcript,
-        await getUtilityModelId(apiKey.provider, model.id),
-        userName,
-        { required, lastSpeaker: lastSpeaker?.name }
+      const moderatorModel = await getUtilityModelId(apiKey.provider, model.id);
+      result.moderatorModel = moderatorModel;
+
+      const answer = parseNextSpeaker(
+        await new AIService(apiKey.provider as AIProvider, apiKey.key).chooseNextSpeaker(
+          participants,
+          transcript,
+          moderatorModel,
+          userName,
+          { required, lastSpeaker: lastSpeaker?.name }
+        ),
+        participants
       );
-      chosen = parseNextSpeaker(answer, participants);
+
+      if (answer.kind === "agent" && answer.agent.id !== lastSpeaker?.id) {
+        result = { agentId: answer.agent.id, reason: "chosen", moderatorModel };
+      } else if (answer.kind === "user" && !required) {
+        result = { agentId: null, reason: "handed_back", moderatorModel };
+      }
     }
   } catch (err) {
     console.error("Failed to choose the next speaker:", err);
   }
 
-  if (chosen && chosen.id === lastSpeaker?.id) chosen = null;
-
-  return json({ agentId: (chosen ?? fallback)?.id ?? null });
+  return json(result);
 }) satisfies RequestHandler;

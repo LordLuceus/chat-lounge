@@ -22,7 +22,8 @@
     speakerMetadata,
     TEXT_FILE_ACCEPT,
     type DiscussionMode,
-    type GroupParticipant
+    type GroupParticipant,
+    type NextSpeakerResult
   } from "$lib/helpers";
   import type { ApiKeyMap } from "$lib/helpers/api-key-utils";
   import type { ConversationWithMessageMap } from "$lib/server/conversations-service";
@@ -262,7 +263,9 @@
   const isGroup = $derived(participants.length > 0);
 
   let roundActive = $state(false);
+  // What is happening during a round, and afterwards why it ended.
   let roundStatus = $state("");
+  let roundOutcome = $state("");
   let stopRequested = false;
   // The turns a failed round still had to take, for "Try again".
   let failedRound: {
@@ -292,8 +295,8 @@
   }
 
   /** One agent's turn. Resolves to whether the round can carry on. */
-  async function speak(speaker: GroupParticipant, extra: Record<string, unknown>) {
-    roundStatus = `${speaker.name} is replying…`;
+  async function speak(speaker: GroupParticipant, extra: Record<string, unknown>, note = "") {
+    roundStatus = `${speaker.name} is replying…${note}`;
     await chat.sendMessage(
       {
         role: "assistant",
@@ -319,20 +322,25 @@
     return chat.status !== "error" && !stopRequested;
   }
 
-  async function chooseNextSpeaker(required: boolean, newMessage?: string) {
+  /** Asks the server who speaks next; undefined when it couldn't be asked. */
+  async function chooseNextSpeaker(
+    required: boolean,
+    newMessage?: string
+  ): Promise<NextSpeakerResult | undefined> {
     roundStatus = "Choosing who speaks next…";
     try {
       const response = await fetch(`/api/conversations/${$conversationStore?.id}/next-speaker`, {
         method: "POST",
         body: JSON.stringify({ required, newMessage })
       });
-      if (!response.ok) return undefined;
-      const { agentId } = await response.json();
-      return participants.find((speaker) => speaker.id === agentId);
+      return response.ok ? await response.json() : undefined;
     } catch {
       return undefined;
     }
   }
+
+  const moderatorName = (choice: NextSpeakerResult) =>
+    choice.moderatorModel ? `the moderator model (${choice.moderatorModel})` : "the moderator";
 
   /**
    * Runs a round: the queued agents speak in order and, in an autonomous
@@ -352,22 +360,40 @@
     stopRequested = false;
     failedRound = null;
     followups = [];
+    roundOutcome = "";
 
     const pending = [...queue];
     const limit = autonomous ? group.maxAutoTurns : pending.length;
     let turns = 0;
+    // Why the round ended, when that isn't plain from the conversation.
+    let outcome = "";
 
     try {
       while (turns < limit && !stopRequested) {
         let speaker = pending.shift();
+        let note = "";
         if (!speaker && autonomous) {
-          speaker = await chooseNextSpeaker(turns === 0, turns === 0 ? newMessage : undefined);
+          const choice = await chooseNextSpeaker(turns === 0, turns === 0 ? newMessage : undefined);
           if (stopRequested) break;
+          if (!choice) {
+            outcome = "The discussion stopped: the next speaker couldn't be chosen.";
+            break;
+          }
+          if (choice.reason === "handed_back") {
+            outcome = `The discussion ended after ${turns} ${turns === 1 ? "reply" : "replies"}: ${moderatorName(choice)} judged it's your turn.`;
+            break;
+          }
+          speaker = participants.find((agent) => agent.id === choice.agentId);
+          if (choice.reason === "rotation") {
+            note = choice.moderatorModel
+              ? ` Next in speaking order: ${moderatorName(choice)} gave no clear answer.`
+              : " Next in speaking order: no model was available to choose.";
+          }
         }
         if (!speaker) break;
 
         const turnExtra = turns === 0 ? extra : {};
-        const carryOn = await speak(speaker, turnExtra);
+        const carryOn = await speak(speaker, turnExtra, note);
         if (chat.status === "error") {
           failedRound = {
             queue: [speaker, ...pending],
@@ -379,9 +405,16 @@
         if (!carryOn) break;
         turns++;
       }
+
+      if (stopRequested) {
+        outcome = autonomous ? "You stopped the discussion." : "You stopped the round.";
+      } else if (autonomous && turns >= limit && chat.status !== "error") {
+        outcome = `The discussion paused after ${turns} ${turns === 1 ? "reply" : "replies"} in a row, the limit for this conversation. Choose "Continue discussion" to carry on.`;
+      }
     } finally {
       roundActive = false;
       roundStatus = "";
+      roundOutcome = outcome;
       // The conversation isn't synced from the server mid-round (see below).
       client.invalidateQueries({ queryKey: ["conversations"] });
     }
@@ -1079,8 +1112,9 @@
   </div>
 
   {#if isGroup}
-    <!-- Announces whose turn it is while the agents reply to each other -->
-    <p class="round-status" role="status" aria-live="polite">{roundStatus}</p>
+    <!-- Announces whose turn it is while the agents reply to each other, and
+         afterwards why the round ended -->
+    <p class="round-status" role="status" aria-live="polite">{roundStatus || roundOutcome}</p>
     {#if !busy}
       <div class="group-actions mb-2 flex flex-wrap gap-2" role="group" aria-label="Agents">
         {#if group?.discussionMode === "autonomous" && chat.messages.length > 0}

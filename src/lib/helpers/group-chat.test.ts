@@ -184,6 +184,7 @@ describe("choosing the next speaker", () => {
     expect(optional).toContain("[Tess (user)]\nHello");
     expect(optional).toContain("Alan has just spoken and can't be picked.");
     expect(optional).toContain("or USER");
+    expect(optional).toContain("Don't answer USER before the other participants");
 
     const required = buildNextSpeakerPrompt(group, [], "Tess", { required: true });
     expect(required).not.toContain("USER");
@@ -191,14 +192,16 @@ describe("choosing the next speaker", () => {
   });
 
   it("reads the moderator's answer", () => {
-    expect(parseNextSpeaker("Alan", group)).toBe(alan);
-    expect(parseNextSpeaker(' **"ada lovelace".** ', group)).toBe(ada);
-    expect(parseNextSpeaker("Next speaker: Alan", group)).toBe(alan);
-    expect(parseNextSpeaker("USER", group)).toBeNull();
-    expect(parseNextSpeaker("", group)).toBeNull();
-    expect(parseNextSpeaker("Grace", group)).toBeNull();
-    // Naming two participants isn't an answer.
-    expect(parseNextSpeaker("Alan or Ada Lovelace", group)).toBeNull();
+    expect(parseNextSpeaker("Alan", group)).toEqual({ kind: "agent", agent: alan });
+    expect(parseNextSpeaker(' **"ada lovelace".** ', group)).toEqual({ kind: "agent", agent: ada });
+    expect(parseNextSpeaker("Next speaker: Alan", group)).toEqual({ kind: "agent", agent: alan });
+    expect(parseNextSpeaker("USER", group)).toEqual({ kind: "user" });
+    expect(parseNextSpeaker(" user. ", group)).toEqual({ kind: "user" });
+    // Anything else is not a decision to stop.
+    expect(parseNextSpeaker("", group)).toEqual({ kind: "unclear" });
+    expect(parseNextSpeaker("Grace", group)).toEqual({ kind: "unclear" });
+    expect(parseNextSpeaker("Alan or Ada Lovelace", group)).toEqual({ kind: "unclear" });
+    expect(parseNextSpeaker("The user should weigh in", group)).toEqual({ kind: "unclear" });
   });
 });
 

@@ -143,6 +143,12 @@ describe("POST /api/conversations/[id]/next-speaker", () => {
     ).rejects.toMatchObject({ status: 400 });
   });
 
+  const afterAda = () =>
+    conversation([
+      { role: "user", text: "Hello" },
+      { role: "assistant", text: "Hi.", agent: ada }
+    ]);
+
   it("asks the utility model with the recent conversation and returns its choice", async () => {
     mocks.getConversation.mockResolvedValue(
       conversation([
@@ -152,7 +158,10 @@ describe("POST /api/conversations/[id]/next-speaker", () => {
     );
     mocks.chooseNextSpeaker.mockResolvedValue("Alan");
 
-    expect(await ask()).toEqual({ agentId: "a2" });
+    expect(await ask()).toEqual({ agentId: "a2", reason: "chosen", moderatorModel: "gpt-mini" });
+    // The moderator is the utility model of the conversation's model's provider.
+    expect(mocks.getApiKey).toHaveBeenCalledWith("user_1", "openai");
+    expect(mocks.getUtilityModelId).toHaveBeenCalledWith("openai", "gpt-x");
     expect(mocks.chooseNextSpeaker).toHaveBeenCalledWith(
       [ada, alan],
       [
@@ -165,53 +174,60 @@ describe("POST /api/conversations/[id]/next-speaker", () => {
     );
   });
 
-  it("hands back to the user when the model says so or names the agent who just spoke", async () => {
-    mocks.getConversation.mockResolvedValue(
-      conversation([
-        { role: "user", text: "Hello" },
-        { role: "assistant", text: "Hi.", agent: ada }
-      ])
-    );
+  it("ends the discussion only when the model explicitly hands back to the user", async () => {
+    mocks.getConversation.mockResolvedValue(afterAda());
     mocks.chooseNextSpeaker.mockResolvedValue("USER");
-    expect(await ask()).toEqual({ agentId: null });
+    expect(await ask()).toEqual({
+      agentId: null,
+      reason: "handed_back",
+      moderatorModel: "gpt-mini"
+    });
 
-    mocks.chooseNextSpeaker.mockResolvedValue("Ada");
-    expect(await ask()).toEqual({ agentId: null });
+    // Somebody has to answer a new message from the user.
+    expect(await ask({ required: true })).toEqual({
+      agentId: "a2",
+      reason: "rotation",
+      moderatorModel: "gpt-mini"
+    });
+  });
+
+  it("carries on in speaking order when the answer is unclear or names the last speaker", async () => {
+    mocks.getConversation.mockResolvedValue(afterAda());
+    for (const answer of ["Ada", "Ada or Alan?", "I think someone should respond.", ""]) {
+      mocks.chooseNextSpeaker.mockResolvedValue(answer);
+      expect(await ask()).toEqual({
+        agentId: "a2",
+        reason: "rotation",
+        moderatorModel: "gpt-mini"
+      });
+    }
   });
 
   it("includes the message the user is about to send, after which anyone may speak", async () => {
-    mocks.getConversation.mockResolvedValue(
-      conversation([
-        { role: "user", text: "Hello" },
-        { role: "assistant", text: "Hi.", agent: ada }
-      ])
-    );
+    mocks.getConversation.mockResolvedValue(afterAda());
     mocks.chooseNextSpeaker.mockResolvedValue("Ada");
 
-    expect(await ask({ required: true, newMessage: "Ada, say more" })).toEqual({ agentId: "a1" });
+    expect(await ask({ required: true, newMessage: "Ada, say more" })).toMatchObject({
+      agentId: "a1",
+      reason: "chosen"
+    });
     const [, transcript, , , options] = mocks.chooseNextSpeaker.mock.calls[0];
     expect(transcript.at(-1)).toEqual({ speaker: "Tess (user)", content: "Ada, say more" });
     expect(options).toEqual({ required: true, lastSpeaker: undefined });
   });
 
-  it("falls back to speaking order when somebody must speak and the model can't say who", async () => {
-    mocks.getConversation.mockResolvedValue(
-      conversation([
-        { role: "user", text: "Hello" },
-        { role: "assistant", text: "Hi.", agent: ada }
-      ])
-    );
+  it("carries on in speaking order when the model fails or can't be asked", async () => {
+    mocks.getConversation.mockResolvedValue(afterAda());
     mocks.chooseNextSpeaker.mockRejectedValue(new Error("rate limited"));
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    expect(await ask({ required: true })).toEqual({ agentId: "a2" });
-    expect(await ask()).toEqual({ agentId: null });
+    expect(await ask()).toEqual({ agentId: "a2", reason: "rotation", moderatorModel: "gpt-mini" });
     consoleError.mockRestore();
 
     // No key for the conversation's model: the model is never asked.
     mocks.getApiKey.mockResolvedValue(null);
     mocks.chooseNextSpeaker.mockClear();
-    expect(await ask({ required: true })).toEqual({ agentId: "a2" });
+    expect(await ask()).toEqual({ agentId: "a2", reason: "rotation" });
     expect(mocks.chooseNextSpeaker).not.toHaveBeenCalled();
   });
 });

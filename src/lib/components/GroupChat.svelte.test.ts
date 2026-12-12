@@ -33,7 +33,8 @@ describe("Chat in a group conversation", () => {
   const user = userEvent.setup();
   /** One hand-driven stream per /api/chat request, in the order they were made. */
   let turns: Array<{ body: Record<string, unknown>; stream: Stream }>;
-  let nextSpeakers: Array<string | null>;
+  /** What the moderator answers, in order: an agent, or null to hand back to the user. */
+  let nextSpeakers: Array<string | null | { agentId: string; reason: "rotation" }>;
   let nextSpeakerRequests: Array<Record<string, unknown>>;
 
   beforeEach(() => {
@@ -59,7 +60,14 @@ describe("Chat in a group conversation", () => {
         }
         if (url === "/api/conversations/c1/next-speaker") {
           nextSpeakerRequests.push(body);
-          return Response.json({ agentId: nextSpeakers.shift() ?? null });
+          const next = nextSpeakers.shift();
+          if (next === undefined) return new Response("no answer queued", { status: 500 });
+          if (next && typeof next === "object") return Response.json(next);
+          return Response.json({
+            agentId: next,
+            reason: next ? "chosen" : "handed_back",
+            moderatorModel: "gpt-mini"
+          });
         }
         throw new Error(`Unexpected fetch: ${url}`);
       })
@@ -214,6 +222,7 @@ describe("Chat in a group conversation", () => {
     await user.click(screen.getByRole("button", { name: "Stop generating" }));
     await idle();
     await flush();
+    expect(screen.getByText("You stopped the round.")).toBeInTheDocument();
 
     expect(turns).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Let Alan speak" })).toBeInTheDocument();
@@ -264,6 +273,33 @@ describe("Chat in a group conversation", () => {
         { required: false },
         { required: false }
       ]);
+      // The user can see why it stopped, and which model decided.
+      expect(
+        screen.getByText(
+          "The discussion ended after 2 replies: the moderator model (gpt-mini) judged it's your turn."
+        )
+      ).toHaveAttribute("role", "status");
+    });
+
+    it("says when a speaker went in speaking order and when the discussion can't go on", async () => {
+      nextSpeakers = [{ agentId: "a2", reason: "rotation" }];
+      renderGroup("autonomous");
+
+      await send("Anyone?");
+      await waitFor(() => expect(turns).toHaveLength(1));
+      expect(
+        screen.getByText(
+          "Alan is replying… Next in speaking order: no model was available to choose."
+        )
+      ).toBeInTheDocument();
+
+      // The next request to choose a speaker fails outright.
+      await reply(0, "Me.");
+      await idle();
+      expect(turns).toHaveLength(1);
+      expect(
+        screen.getByText("The discussion stopped: the next speaker couldn't be chosen.")
+      ).toBeInTheDocument();
     });
 
     it("starts with mentioned agents and stops at the turn limit", async () => {
@@ -280,6 +316,9 @@ describe("Chat in a group conversation", () => {
       // maxAutoTurns is 3: Grace was mentioned, then two picked speakers.
       expect(turns.map((turn) => turn.body.agentId)).toEqual(["a3", "a1", "a2"]);
       expect(nextSpeakerRequests).toHaveLength(2);
+      expect(
+        screen.getByText(/The discussion paused after 3 replies in a row, the limit/)
+      ).toBeInTheDocument();
 
       await user.click(screen.getByRole("button", { name: "Continue discussion" }));
       await reply(3, "Four.");

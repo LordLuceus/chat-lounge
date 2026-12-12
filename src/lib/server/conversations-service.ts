@@ -810,6 +810,7 @@ export async function shareConversation(conversationId: string, userId: string) 
       parts: message.parts as Prisma.InputJsonArray,
       role: message.role,
       agentName: getMessageSpeaker(message)?.agentName,
+      agentId: getMessageSpeaker(message)?.agentId,
       createdAt: message.createdAt,
       updatedAt: message.updatedAt
     }))
@@ -824,7 +825,97 @@ export async function getSharedConversation(conversationId: string) {
     include: { sharedMessages: { orderBy: { createdAt: "asc" } } }
   });
 
-  return conversation;
+  if (!conversation) return conversation;
+
+  // A shared group conversation is continued as a group (see
+  // continueSharedGroupConversation), not as a chat with one agent.
+  const agents = await prisma.conversationAgent.count({
+    where: { conversationId: conversation.conversationId }
+  });
+
+  return { ...conversation, isGroup: agents > 0 };
+}
+
+/**
+ * Continues a shared group conversation as the given user: a new group
+ * conversation with the shared messages and the agents of the conversation it
+ * was shared from, in the same mode. Agents the user may not use (someone
+ * else's private agents) are left out, and their replies stay in the
+ * conversation without an author; with fewer than two agents left there is no
+ * group to continue.
+ */
+export async function continueSharedGroupConversation(
+  userId: string,
+  sharedConversationId: string,
+  modelId?: string | null
+) {
+  const shared = await prisma.sharedConversation.findUnique({
+    where: { id: sharedConversationId },
+    include: { sharedMessages: { orderBy: { createdAt: "asc" } } }
+  });
+  if (!shared) throw new Error("Conversation not found");
+
+  const source = await prisma.conversation.findUnique({
+    where: { id: shared.conversationId },
+    include: { conversationAgents: { orderBy: { position: "asc" } } }
+  });
+  if (!source || source.conversationAgents.length === 0) {
+    throw new Error("Not a group conversation");
+  }
+
+  const agents: Array<{ id: string; name: string }> = [];
+  for (const { agentId } of source.conversationAgents) {
+    const agent = await getAgent(userId, agentId);
+    if (agent) agents.push(agent);
+  }
+  if (agents.length < MIN_GROUP_AGENTS) {
+    throw new Error(
+      "This group conversation can't be continued because its agents aren't available to you"
+    );
+  }
+
+  const model = modelId ? await getModel(modelId).catch(() => null) : null;
+
+  const conversation = await prisma.conversation.create({
+    data: {
+      name: shared.name,
+      modelId: model?.id ?? null,
+      discussionMode: source.discussionMode,
+      maxAutoTurns: source.maxAutoTurns,
+      conversationUsers: { create: { userId } }
+    }
+  });
+  await prisma.conversationAgent.createMany({
+    data: agents.map((agent, position) => ({
+      conversationId: conversation.id,
+      agentId: agent.id,
+      position
+    }))
+  });
+
+  // Conversations shared before replies recorded their agent's ID only have its name.
+  const author = (message: { agentId: string | null; agentName: string | null }) =>
+    (
+      agents.find((agent) => agent.id === message.agentId) ??
+      (message.agentId ? undefined : agents.find((agent) => agent.name === message.agentName))
+    )?.id;
+
+  for (const message of shared.sharedMessages) {
+    if (message.role !== "user" && message.role !== "assistant") continue;
+    await addConversationMessage(
+      conversation.id,
+      message.parts as Array<UIMessagePart<UIDataTypes, UITools>>,
+      message.role,
+      message.role === "user" ? userId : undefined,
+      undefined,
+      false,
+      false,
+      undefined,
+      message.role === "assistant" ? author(message) : undefined
+    );
+  }
+
+  return getConversation(userId, conversation.id);
 }
 
 async function getSharedConversationByConversationId(conversationId: string) {
@@ -1102,6 +1193,7 @@ export async function bulkShareConversations(userId: string, conversationIds: st
         parts: message.parts as Prisma.InputJsonArray,
         role: message.role,
         agentName: message.agent?.name,
+        agentId: message.agentId,
         createdAt: message.createdAt,
         updatedAt: message.updatedAt
       }))

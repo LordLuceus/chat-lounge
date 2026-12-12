@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   getConversations: vi.fn(),
   createConversation: vi.fn(),
   updateGroupSettings: vi.fn(),
+  continueSharedGroupConversation: vi.fn(),
   chooseNextSpeaker: vi.fn(),
   getApiKey: vi.fn(),
   getModel: vi.fn(),
@@ -17,7 +18,8 @@ vi.mock("$lib/server/conversations-service", () => ({
   getConversation: mocks.getConversation,
   getConversations: mocks.getConversations,
   createConversation: mocks.createConversation,
-  updateGroupSettings: mocks.updateGroupSettings
+  updateGroupSettings: mocks.updateGroupSettings,
+  continueSharedGroupConversation: mocks.continueSharedGroupConversation
 }));
 vi.mock("$lib/server/ai-service", () => ({
   default: class {
@@ -34,6 +36,7 @@ vi.mock("$lib/server/utility-models-service", () => ({
 const list = await import("./+server");
 const groupSettings = await import("./[id]/group/+server");
 const nextSpeaker = await import("./[id]/next-speaker/+server");
+const continueShared = await import("./shared/[id]/continue/+server");
 
 const ada = { id: "a1", name: "Ada", description: "Mathematician" };
 const alan = { id: "a2", name: "Alan", description: null };
@@ -123,6 +126,33 @@ describe("PUT /api/conversations/[id]/group", () => {
     await expect(
       groupSettings.PUT(requestEvent({ params: { id: "c1" }, method: "PUT", body }))
     ).rejects.toMatchObject({ status: 400, body: { message: "Not a group conversation" } });
+  });
+});
+
+describe("POST /api/conversations/shared/[id]/continue", () => {
+  it("requires a signed-in user", async () => {
+    await expect(
+      continueShared.POST(requestEvent({ userId: null, params: { id: "s1" }, body: {} }))
+    ).rejects.toMatchObject({ status: 401 });
+    expect(mocks.continueSharedGroupConversation).not.toHaveBeenCalled();
+  });
+
+  it("continues the conversation as the signed-in user and returns the new one", async () => {
+    mocks.continueSharedGroupConversation.mockResolvedValue({ id: "c2", messages: [] });
+    const response = await continueShared.POST(
+      requestEvent({ params: { id: "s1" }, body: { modelId: "gpt-x" } })
+    );
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ id: "c2" });
+    expect(mocks.continueSharedGroupConversation).toHaveBeenCalledWith("user_1", "s1", "gpt-x");
+  });
+
+  it("reports why a conversation can't be continued", async () => {
+    mocks.continueSharedGroupConversation.mockRejectedValue(new Error("Not a group conversation"));
+    await expect(
+      continueShared.POST(requestEvent({ params: { id: "s1" }, body: {} }))
+    ).rejects.toMatchObject({ status: 400, body: { message: "Not a group conversation" } });
+    expect(mocks.continueSharedGroupConversation).toHaveBeenCalledWith("user_1", "s1", null);
   });
 });
 

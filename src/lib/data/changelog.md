@@ -1,5 +1,9 @@
 # ChatLounge Changelog
 
+## 13 Dec 2026
+
+- **Fixed**: "Continue conversation" on a shared group conversation now opens a group conversation with the same agents, the same way of taking turns and every reply still under its agent's name, instead of a normal conversation with no agent. Agents that are private to someone else are left out; if fewer than two remain, the conversation can't be continued as a group and the page says so.
+
 ## 12 Dec 2026
 
 - **New**: group conversations. You can now put several of your agents in one conversation, where they see each other's replies and respond to one another as well as to you. Choose "New group chat" in the navigation, pick between two and six agents (your own, or public ones) and the order they speak in, and start talking. Each reply is labelled with the agent that wrote it, and copying, exporting and sharing the conversation keep those names.

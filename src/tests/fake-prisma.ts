@@ -59,7 +59,7 @@ const DEFAULTS: Record<string, Row> = {
   conversationUser: {},
   conversationAgent: { position: 0 },
   sharedConversation: { agentId: null },
-  sharedMessage: { parentId: null, agentName: null },
+  sharedMessage: { parentId: null, agentName: null, agentId: null },
   model: {
     reasoningType: "none",
     supportsTools: true,

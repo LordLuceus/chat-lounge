@@ -44,6 +44,7 @@ const {
   updateGroupSettings,
   nameConversation,
   getSharedConversation,
+  continueSharedGroupConversation,
   addToFolder
 } = await import("./conversations-service");
 const { saveApiKey } = await import("./api-keys-service");
@@ -572,6 +573,9 @@ describe("bulk operations", () => {
   });
 });
 
+const getSpeakerName = (message: DBMessage) =>
+  (message.metadata as { agentName?: string } | undefined)?.agentName;
+
 describe("group conversations", () => {
   /** Three agents USER owns, and one that belongs to someone else and is private. */
   async function seedAgents() {
@@ -759,9 +763,102 @@ describe("group conversations", () => {
     );
 
     const shared = await getSharedConversation(await shareConversation(id, USER));
-    expect(shared!.sharedMessages.map((m) => [m.content, m.agentName ?? null])).toEqual([
-      ["Q1", null],
-      ["A1", "Ada"]
+    expect(shared!.isGroup).toBe(true);
+    expect(
+      shared!.sharedMessages.map((m) => [m.content, m.agentName ?? null, m.agentId ?? null])
+    ).toEqual([
+      ["Q1", null, null],
+      ["A1", "Ada", agents.Ada]
     ]);
+
+    const plain = await getSharedConversation(
+      await shareConversation(await conversationWithExchange(), USER)
+    );
+    expect(plain!.isGroup).toBe(false);
+  });
+
+  describe("continuing a shared group conversation", () => {
+    /** USER's group conversation with public agents Ada and Alan, shared. */
+    async function sharedGroup(visibility: "public" | "private" = "public") {
+      const agents = await seedAgents();
+      for (const row of prisma.current.$tables.agent) row.visibility = visibility;
+      const { id } = await createConversation({
+        ...base,
+        agentIds: [agents.Ada, agents.Alan],
+        discussionMode: "autonomous",
+        maxAutoTurns: 4
+      });
+      const say = (content: string, agentId: string) =>
+        addConversationMessage(
+          id,
+          text(content),
+          "assistant",
+          undefined,
+          undefined,
+          false,
+          false,
+          MODEL.id,
+          agentId
+        );
+      await addConversationMessage(id, text("Q1"), "user", USER);
+      await say("Ada answers", agents.Ada);
+      await say("Alan answers", agents.Alan);
+      return { agents, sharedId: await shareConversation(id, USER), sourceId: id };
+    }
+
+    it("gives another user their own group conversation with the same agents and replies", async () => {
+      const { agents, sharedId, sourceId } = await sharedGroup();
+
+      const continued = await continueSharedGroupConversation(OTHER_USER, sharedId, MODEL.id);
+
+      expect(continued.id).not.toBe(sourceId);
+      expect(continued.name).toBe("Ada and Alan");
+      expect(continued.agentId).toBeNull();
+      expect(continued.modelId).toBe(MODEL.id);
+      expect(continued.discussionMode).toBe("autonomous");
+      expect(continued.maxAutoTurns).toBe(4);
+      expect(continued.participants.map((agent) => agent.id)).toEqual([agents.Ada, agents.Alan]);
+
+      // The messages form one branch, each reply still by its agent.
+      const branch = getConversationMessages(continued);
+      expect(branch.map((m) => [m.role, getSpeakerName(m)])).toEqual([
+        ["user", undefined],
+        ["assistant", "Ada"],
+        ["assistant", "Alan"]
+      ]);
+      // It belongs to the user who continued it, not to the one who shared it.
+      await expect(getConversation(USER, continued.id)).rejects.toThrow();
+      expect((await getConversation(USER, sourceId)).messages).toHaveLength(3);
+    });
+
+    it("matches replies to agents by name when the share predates agent IDs", async () => {
+      const { sharedId } = await sharedGroup();
+      for (const row of prisma.current.$tables.sharedMessage) row.agentId = null;
+
+      const continued = await continueSharedGroupConversation(OTHER_USER, sharedId, "gone-model");
+      expect(continued.modelId).toBeNull();
+      expect(getConversationMessages(continued).map(getSpeakerName)).toEqual([
+        undefined,
+        "Ada",
+        "Alan"
+      ]);
+    });
+
+    it("refuses when the agents aren't available to the user, or it isn't a group", async () => {
+      const { sharedId } = await sharedGroup("private");
+      await expect(continueSharedGroupConversation(OTHER_USER, sharedId)).rejects.toThrow(
+        /agents aren't available to you/
+      );
+      // Their owner can still continue it.
+      expect((await continueSharedGroupConversation(USER, sharedId)).participants).toHaveLength(2);
+
+      const plain = await shareConversation(await conversationWithExchange(), USER);
+      await expect(continueSharedGroupConversation(OTHER_USER, plain)).rejects.toThrow(
+        "Not a group conversation"
+      );
+      await expect(continueSharedGroupConversation(OTHER_USER, "nope")).rejects.toThrow(
+        "Conversation not found"
+      );
+    });
   });
 });

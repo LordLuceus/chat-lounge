@@ -241,6 +241,8 @@ model SharedMessage {
   role                 String             @db.VarChar(20)
   /// The agent's name at the time of sharing, for multi-agent conversations
   agentName            String?            @db.VarChar(255)
+  /// That agent's ID, so the reply keeps its author when the conversation is continued
+  agentId              String?            @db.Char(36)
   parentId             String?            @db.Char(36)
   createdAt            DateTime           @default(now()) @db.Timestamp(3)
   updatedAt            DateTime           @default(now()) @updatedAt @db.Timestamp(3)

@@ -1,9 +1,19 @@
 import {
+  clampAutoTurns,
   findLastNodeInBranch,
   formatMessageContent,
   getGeneratedImage,
-  getConversationMessages as getMessages
+  getMessageSpeaker,
+  groupConversationName,
+  isDiscussionMode,
+  MAX_GROUP_AGENTS,
+  MIN_GROUP_AGENTS,
+  getConversationMessages as getMessages,
+  speakerMetadata,
+  type DiscussionMode,
+  type GroupParticipant
 } from "$lib/helpers";
+import { getAgent } from "$lib/server/agents-service";
 import AIService from "$lib/server/ai-service";
 import { getApiKey } from "$lib/server/api-keys-service";
 import { prisma } from "$lib/server/db";
@@ -32,6 +42,16 @@ export interface ConversationCreateOptions {
   isImporting?: boolean;
   isPinned?: boolean;
   folderId?: string;
+  /** Two or more agents make a group conversation; `agentId` is then ignored. */
+  agentIds?: string[];
+  discussionMode?: DiscussionMode;
+  maxAutoTurns?: number;
+}
+
+export interface GroupSettings {
+  agentIds?: string[];
+  discussionMode?: DiscussionMode;
+  maxAutoTurns?: number;
 }
 
 export type ConversationWithMessageMap = Prisma.ConversationGetPayload<{
@@ -41,6 +61,8 @@ export type ConversationWithMessageMap = Prisma.ConversationGetPayload<{
   };
 }> & {
   messageMap: Record<string, DBMessage>;
+  /** The agents of a group conversation, in speaking order; empty otherwise. */
+  participants: GroupParticipant[];
 };
 
 interface MessageWithModelAndChildIds extends Message {
@@ -176,25 +198,99 @@ export async function getConversation(userId: string, conversationId: string) {
       messages: {
         where: { isInternal: false },
         orderBy: { createdAt: "asc" },
-        include: { model: true }
+        include: { model: true, agent: { select: { id: true, name: true } } }
       },
-      model: true
+      model: true,
+      conversationAgents: {
+        orderBy: { position: "asc" },
+        include: { agent: { select: { id: true, name: true, description: true } } }
+      }
     }
   });
 
-  const messagesWithChildIds = conversation.messages.map((message) => ({
+  const { conversationAgents, ...rest } = conversation;
+
+  // The agent that wrote a message travels in its metadata, which is where
+  // the chat keeps it for replies that haven't been saved yet.
+  const messagesWithChildIds = rest.messages.map(({ agent, ...message }) => ({
     ...message,
-    childIds: conversation.messages.filter((m) => m.parentId === message.id).map((m) => m.id),
-    parts: message.parts as Array<UIMessagePart<UIDataTypes, UITools>>
+    childIds: rest.messages.filter((m) => m.parentId === message.id).map((m) => m.id),
+    parts: message.parts as Array<UIMessagePart<UIDataTypes, UITools>>,
+    ...(agent && { metadata: speakerMetadata(agent) })
   }));
 
-  conversation.messages = messagesWithChildIds as Array<MessageWithModelAndChildIds>;
+  return {
+    ...rest,
+    messages: messagesWithChildIds as Array<MessageWithModelAndChildIds>,
+    messageMap: createMessageMap(messagesWithChildIds),
+    participants: conversationAgents
+      .filter(({ agent }) => !!agent)
+      .map(({ agent }) => ({ id: agent.id, name: agent.name, description: agent.description }))
+  } as ConversationWithMessageMap;
+}
 
-  const messageMap = createMessageMap(messagesWithChildIds);
+/**
+ * Checks the agents chosen for a group conversation: between two and six
+ * different agents, all of which the user may use.
+ */
+async function resolveGroupAgents(userId: string, agentIds: unknown) {
+  if (!Array.isArray(agentIds) || agentIds.some((id) => typeof id !== "string")) {
+    throw new Error("Agents must be a list of agent IDs");
+  }
+  const ids = [...new Set(agentIds as string[])];
+  if (ids.length < MIN_GROUP_AGENTS || ids.length > MAX_GROUP_AGENTS) {
+    throw new Error(
+      `A group conversation needs between ${MIN_GROUP_AGENTS} and ${MAX_GROUP_AGENTS} agents`
+    );
+  }
 
-  (conversation as ConversationWithMessageMap).messageMap = messageMap;
+  const agents = [];
+  for (const id of ids) {
+    const agent = await getAgent(userId, id);
+    if (!agent) throw new Error("Agent not found");
+    agents.push(agent);
+  }
+  return agents;
+}
 
-  return conversation as ConversationWithMessageMap;
+/**
+ * Changes who takes part in a group conversation and how turns are taken.
+ * Only group conversations have these settings; a conversation with one
+ * agent (or none) can't be turned into a group.
+ */
+export async function updateGroupSettings(
+  userId: string,
+  conversationId: string,
+  { agentIds, discussionMode, maxAutoTurns }: GroupSettings
+) {
+  const conversation = await getConversation(userId, conversationId);
+
+  if (conversation.participants.length === 0) {
+    throw new Error("Not a group conversation");
+  }
+  if (discussionMode !== undefined && !isDiscussionMode(discussionMode)) {
+    throw new Error("Unknown discussion mode");
+  }
+
+  if (agentIds !== undefined) {
+    const agents = await resolveGroupAgents(userId, agentIds);
+    await prisma.conversationAgent.deleteMany({ where: { conversationId } });
+    await prisma.conversationAgent.createMany({
+      data: agents.map((agent, position) => ({ conversationId, agentId: agent.id, position }))
+    });
+  }
+
+  if (discussionMode !== undefined || maxAutoTurns !== undefined) {
+    await prisma.conversation.update({
+      where: { id: conversationId },
+      data: {
+        discussionMode,
+        maxAutoTurns: maxAutoTurns === undefined ? undefined : clampAutoTurns(maxAutoTurns)
+      }
+    });
+  }
+
+  return getConversation(userId, conversationId);
 }
 
 export async function createConversation({
@@ -204,15 +300,29 @@ export async function createConversation({
   userId,
   messages,
   isImporting,
-  folderId
+  folderId,
+  agentIds,
+  discussionMode,
+  maxAutoTurns
 }: ConversationCreateOptions) {
+  const groupAgents = agentIds ? await resolveGroupAgents(userId, agentIds) : [];
+  if (discussionMode !== undefined && !isDiscussionMode(discussionMode)) {
+    throw new Error("Unknown discussion mode");
+  }
+
   const conversation = await prisma.conversation.create({
     data: {
-      name: name ? name : "New Chat",
-      agentId,
+      // A group conversation is named after its agents until its first
+      // exchange gives it a title (see nameConversation).
+      name: name ? name : groupAgents.length ? groupConversationName(groupAgents) : "New Chat",
+      agentId: groupAgents.length ? null : agentId,
       modelId,
       folderId,
       isImporting: isImporting ? true : false,
+      ...(groupAgents.length && {
+        discussionMode,
+        maxAutoTurns: maxAutoTurns === undefined ? undefined : clampAutoTurns(maxAutoTurns)
+      }),
       conversationUsers: {
         create: {
           userId
@@ -220,6 +330,16 @@ export async function createConversation({
       }
     }
   });
+
+  if (groupAgents.length) {
+    await prisma.conversationAgent.createMany({
+      data: groupAgents.map((agent, position) => ({
+        conversationId: conversation.id,
+        agentId: agent.id,
+        position
+      }))
+    });
+  }
 
   for (const message of messages) {
     await addConversationMessage(
@@ -354,7 +474,8 @@ export async function addConversationMessage(
   messageId?: string,
   isInternal: boolean = false,
   regenerate: boolean = false,
-  modelId?: string | null
+  modelId?: string | null,
+  agentId?: string | null
 ) {
   const message = await prisma.message.create({
     data: {
@@ -364,7 +485,8 @@ export async function addConversationMessage(
       content: formatMessageContent(parts),
       role,
       isInternal,
-      modelId
+      modelId,
+      agentId
     }
   });
 
@@ -457,7 +579,9 @@ async function findParent(
       if (previousMessage) {
         return previousMessage;
       }
-    } else if (currentNode.parentId && !regenerate) {
+    } else if (!regenerate) {
+      // A reply that follows another reply, as agents' turns do in a group
+      // conversation (where an agent's reply can also be the first message).
       return currentNode;
     }
   }
@@ -519,6 +643,24 @@ function createMessageMap(messages: DBMessage[]): Record<string, DBMessage> {
     obj[message.id] = message;
     return obj;
   }, {});
+}
+
+/**
+ * Gives a conversation that was created empty its title, from its first
+ * exchange. Failing to generate one leaves the name it has.
+ */
+export async function nameConversation(
+  conversationId: string,
+  userId: string,
+  messages: Array<Omit<UIMessage, "id">>,
+  modelId: string | null
+) {
+  try {
+    const title = await generateConversationName(messages, modelId, userId);
+    if (title) await updateConversation(conversationId, { name: title });
+  } catch (error) {
+    console.error(`Failed to name conversation ${conversationId}:`, error);
+  }
 }
 
 async function generateConversationName(
@@ -667,6 +809,7 @@ export async function shareConversation(conversationId: string, userId: string) 
       content: formatMessageContent(message.parts),
       parts: message.parts as Prisma.InputJsonArray,
       role: message.role,
+      agentName: getMessageSpeaker(message)?.agentName,
       createdAt: message.createdAt,
       updatedAt: message.updatedAt
     }))
@@ -921,7 +1064,11 @@ export async function bulkShareConversations(userId: string, conversationIds: st
       conversationUsers: { some: { userId } }
     },
     include: {
-      messages: { where: { isInternal: false }, orderBy: { createdAt: "asc" } }
+      messages: {
+        where: { isInternal: false },
+        orderBy: { createdAt: "asc" },
+        include: { agent: { select: { name: true } } }
+      }
     }
   });
 
@@ -954,6 +1101,7 @@ export async function bulkShareConversations(userId: string, conversationIds: st
         content: formatMessageContent(message.parts as Array<UIMessagePart<UIDataTypes, UITools>>),
         parts: message.parts as Prisma.InputJsonArray,
         role: message.role,
+        agentName: message.agent?.name,
         createdAt: message.createdAt,
         updatedAt: message.updatedAt
       }))

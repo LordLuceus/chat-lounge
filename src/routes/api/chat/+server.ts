@@ -1,14 +1,15 @@
 import { getAgent, updateLastUsed } from "$lib/server/agents-service";
-import AIService from "$lib/server/ai-service";
+import AIService, { type GroupTurn } from "$lib/server/ai-service";
 import { getApiKeys } from "$lib/server/api-keys-service";
 import { getConversation, updateConversation } from "$lib/server/conversations-service";
+import { isEmptyAssistantMessage } from "$lib/helpers/group-chat";
 import { isYouTubeUrl } from "$lib/helpers/youtube";
 import { selectImageModel } from "$lib/server/image-models";
 import { getEnabledMcpServers } from "$lib/server/mcp-servers-service";
 import { getModel } from "$lib/server/models-service";
 import { getPresignedUrl } from "$lib/server/r2-storage";
 import { getUser } from "$lib/server/users-service";
-import { AIProvider } from "$lib/types/db";
+import { AIProvider, ReasoningType } from "$lib/types/db";
 import { error, type RequestHandler } from "@sveltejs/kit";
 import type { FileUIPart } from "ai";
 
@@ -19,15 +20,23 @@ export const POST = (async ({ locals, request }) => {
   }
 
   const {
-    messages,
+    messages: sentMessages,
     modelId,
     agentId,
     conversationId,
     regenerate,
     editedMessageId: messageId,
-    thinking,
+    thinking: requestedThinking,
+    thinkingPreferred,
     storageParts
   } = await request.json();
+
+  // Before an agent's turn in a group conversation the chat adds an empty
+  // assistant message for the reply to stream into; it isn't part of the
+  // conversation yet.
+  const messages = isEmptyAssistantMessage(sentMessages.at(-1))
+    ? sentMessages.slice(0, -1)
+    : sentMessages;
 
   // Process messages for storage and AI
   const processedMessages = await Promise.all(
@@ -79,11 +88,75 @@ export const POST = (async ({ locals, request }) => {
     return error(404, { message: "User not found" });
   }
 
-  const model = await getModel(modelId);
+  const requestedModel = await getModel(modelId);
 
-  if (!model) {
+  if (!requestedModel) {
     return error(404, { message: "Model not found" });
   }
+
+  const apiKeys = await getApiKeys(user.id);
+
+  if (!apiKeys.some((key) => key.provider === requestedModel.provider)) {
+    return error(404, { message: "API key not found" });
+  }
+
+  let agent;
+
+  if (agentId) {
+    agent = await getAgent(userId, agentId);
+
+    if (!agent) {
+      return error(404, { message: "Agent not found" });
+    }
+    updateLastUsed(userId, agent.id);
+  }
+
+  let group: GroupTurn | undefined;
+
+  if (conversationId) {
+    const conversation = await getConversation(userId, conversationId);
+
+    if (!conversation) {
+      return error(404, { message: "Conversation not found" });
+    }
+
+    if (modelId !== conversation.modelId) {
+      updateConversation(conversationId, { modelId }, userId);
+    }
+
+    // A group conversation: the agent named in the request takes a turn.
+    const participants = conversation.participants ?? [];
+    if (participants.length > 0) {
+      if (!agent || !participants.some((participant) => participant.id === agent.id)) {
+        return error(400, { message: "That agent isn't part of this conversation" });
+      }
+      group = { participants, nameConversation: conversation.messages.length === 0 };
+    }
+  }
+
+  // In a group conversation each agent answers with its preferred model when
+  // the user can use it (the model exists and they have a key for its
+  // provider), so agents on different models can share a conversation. The
+  // others use the conversation's model, as a single agent would.
+  let model = requestedModel;
+  if (group && agent?.preferredModelId && agent.preferredModelId !== requestedModel.id) {
+    const preferred = await getModel(agent.preferredModelId).catch(() => null);
+    if (preferred && apiKeys.some((key) => key.provider === preferred.provider)) {
+      model = preferred;
+    }
+  }
+
+  // The chat works out whether to think from the model it has selected, which
+  // may not be the model this agent answers with.
+  const thinking = !group
+    ? requestedThinking
+    : model.reasoningType === ReasoningType.Full
+      ? true
+      : model.reasoningType === ReasoningType.Hybrid
+        ? (thinkingPreferred ?? requestedThinking ?? false)
+        : false;
+
+  const apiKey = apiKeys.find((key) => key.provider === model.provider)!;
 
   // Video parts only go to models that accept them, and YouTube links only to
   // Google, whose API reads them directly (other SDKs would try to download
@@ -108,7 +181,13 @@ export const POST = (async ({ locals, request }) => {
     if (parts.every(canTakePart)) continue;
 
     if (index === lastIndex) {
-      return error(400, { message: `${model.name} doesn't accept this video input` });
+      if (!group) {
+        return error(400, { message: `${model.name} doesn't accept this video input` });
+      }
+      // In a group conversation the message may be meant for another agent
+      // whose model does take video. This agent gets the placeholder, and
+      // the message is saved as it was sent.
+      group.newMessageParts = msg.parts;
     }
 
     processedMessages[index] = {
@@ -121,13 +200,6 @@ export const POST = (async ({ locals, request }) => {
     };
   }
 
-  const apiKeys = await getApiKeys(user.id);
-  const apiKey = apiKeys.find((key) => key.provider === model.provider);
-
-  if (!apiKey) {
-    return error(404, { message: "API key not found" });
-  }
-
   // The chat model hands off to an image model through the generateImage
   // tool, using whichever of the user's keys can generate images.
   const imageModel = selectImageModel(
@@ -137,29 +209,6 @@ export const POST = (async ({ locals, request }) => {
   const imageApiKey = imageModel && apiKeys.find((key) => key.provider === imageModel.provider);
   const imageGeneration =
     imageModel && imageApiKey ? { userId, model: imageModel, apiKey: imageApiKey.key } : undefined;
-
-  let agent;
-
-  if (agentId) {
-    agent = await getAgent(userId, agentId);
-
-    if (!agent) {
-      return error(404, { message: "Agent not found" });
-    }
-    updateLastUsed(userId, agent.id);
-  }
-
-  if (conversationId) {
-    const conversation = await getConversation(userId, conversationId);
-
-    if (!conversation) {
-      return error(404, { message: "Conversation not found" });
-    }
-
-    if (modelId !== conversation.modelId) {
-      updateConversation(conversationId, { modelId }, userId);
-    }
-  }
 
   // Tools from the MCP servers the user connected, for models that can call tools.
   const mcpServers = model.supportsTools ? await getEnabledMcpServers(userId) : [];
@@ -177,6 +226,7 @@ export const POST = (async ({ locals, request }) => {
     thinking,
     storageParts,
     imageGeneration,
-    mcpServers
+    mcpServers,
+    group
   );
 }) satisfies RequestHandler;

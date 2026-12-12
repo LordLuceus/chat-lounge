@@ -1,21 +1,28 @@
 import corePrompt from "$lib/data/base_instructions.md?raw";
 import charPrompt from "$lib/data/character_prompt.txt?raw";
 import chessGuidelines from "$lib/data/chess_guidelines.md?raw";
+import groupGuidelines from "$lib/data/group_chat_guidelines.md?raw";
 import imageGuidelines from "$lib/data/image_generation_guidelines.md?raw";
 import mcpGuidelines from "$lib/data/mcp_guidelines.md?raw";
 import baseToolGuidelines from "$lib/data/tool_use_guidelines.md?raw";
 import {
+  buildGroupPrompt,
+  buildNextSpeakerPrompt,
+  buildSpeakerView,
   collectFiles,
   formatAttachedFileForModel,
   formatMessageContent,
-  getAttachedFile
+  getAttachedFile,
+  type GroupParticipant,
+  type TranscriptEntry
 } from "$lib/helpers";
 import { errorHandler } from "$lib/helpers/ai-error-handler";
 import { getAgentByName, type AgentWithUsage } from "$lib/server/agents-service";
 import {
   addConversationMessage,
   getConversationMessage,
-  getLastSummary
+  getLastSummary,
+  nameConversation
 } from "$lib/server/conversations-service";
 import { isChessEngineAvailable } from "$lib/server/chess/engine-pool";
 import type { McpServerConfig } from "$lib/server/mcp-servers-service";
@@ -69,6 +76,23 @@ function convertDataPart(part: { type: string }) {
   const file = getAttachedFile(part);
   return file ? { type: "text" as const, text: formatAttachedFileForModel(file) } : undefined;
 }
+
+/**
+ * A turn in a multi-agent conversation: the `agent` passed to `run` speaks,
+ * as one of these participants.
+ */
+export interface GroupTurn {
+  participants: GroupParticipant[];
+  /** Give the conversation a title once this reply is saved (its first exchange). */
+  nameConversation?: boolean;
+  /**
+   * The user's new message as it should be saved, when what this agent's
+   * model is shown differs (a video its model can't take, for instance).
+   */
+  newMessageParts?: UIMessagePart<UIDataTypes, UITools>[];
+}
+
+const displayName = (username: string) => username.charAt(0).toUpperCase() + username.slice(1);
 
 class AIService {
   private client:
@@ -132,9 +156,21 @@ class AIService {
     thinking?: boolean,
     storageParts?: Array<{ type: "file"; key: string; mediaType: string; filename: string }>,
     imageGeneration?: GenerateImageToolOptions,
-    mcpServers: McpServerConfig[] = []
+    mcpServers: McpServerConfig[] = [],
+    group?: GroupTurn
   ) {
-    const processedMessages = await this.preProcess(messages, model, userId, agent, conversationId);
+    const trimmedMessages = await this.preProcess(messages, model, userId, agent, conversationId);
+
+    // In a group conversation the model gets the conversation from the
+    // speaking agent's point of view: the other agents' replies are not its own.
+    const speaker = group && agent ? agent : undefined;
+    const processedMessages = speaker
+      ? buildSpeakerView(
+          trimmedMessages,
+          speaker,
+          displayName((await getUser(userId))?.username ?? "User")
+        )
+      : trimmedMessages;
 
     // Tools only matter when the model can call them; the image tool is also
     // only offered when the user has a key for a provider that generates images,
@@ -165,7 +201,8 @@ class AIService {
         await this.prepareSystemPrompt(agent, userId, {
           imageGeneration: !!tools && "generateImage" in tools,
           chess: !!tools && "analyzePosition" in tools,
-          mcpServers: mcp?.servers
+          mcpServers: mcp?.servers,
+          participants: speaker && group?.participants
         }),
         thinking,
         tools,
@@ -178,12 +215,15 @@ class AIService {
 
     const stream = response.toUIMessageStreamResponse({
       onError: errorHandler,
-      originalMessages: messages,
+      // With the original messages the SDK continues a trailing assistant
+      // message. An agent's turn is always a new message, even straight after
+      // another agent's reply.
+      originalMessages: speaker ? undefined : messages,
       onFinish: async ({ responseMessage }) => {
         if (conversationId) {
           if (!regenerate && messages.at(-1)?.role === "user") {
             // Get the last user message parts
-            let userParts = messages.at(-1)?.parts || [];
+            let userParts = group?.newMessageParts ?? messages.at(-1)?.parts ?? [];
 
             // If storageParts provided, replace file URLs with R2 keys
             if (storageParts && storageParts.length > 0) {
@@ -208,6 +248,8 @@ class AIService {
 
             await addConversationMessage(conversationId, userParts, "user", userId, messageId);
           }
+          // An agent's turn that was stopped before it said anything leaves no message.
+          if (speaker && responseMessage.parts.length === 0) return;
           await addConversationMessage(
             conversationId,
             responseMessage.parts,
@@ -216,8 +258,17 @@ class AIService {
             undefined,
             false,
             regenerate,
-            model.id
+            model.id,
+            speaker?.id
           );
+          if (group?.nameConversation) {
+            await nameConversation(
+              conversationId,
+              userId,
+              [...messages, { role: "assistant", parts: responseMessage.parts }],
+              model.id
+            );
+          }
           this.postProcess(processedMessages, model, userId, agent, conversationId);
         }
       }
@@ -553,14 +604,47 @@ class AIService {
       .slice(0, 3);
   }
 
+  /**
+   * Asks a small model who should speak next in a group conversation. The
+   * answer is free text; `parseNextSpeaker` reads it.
+   */
+  public async chooseNextSpeaker(
+    participants: GroupParticipant[],
+    transcript: TranscriptEntry[],
+    modelId: string,
+    userName: string,
+    options: { required?: boolean; lastSpeaker?: string } = {}
+  ): Promise<string> {
+    const { text } = await generateText({
+      model: this.client(modelId),
+      messages: [
+        {
+          role: "user",
+          content: buildNextSpeakerPrompt(participants, transcript, displayName(userName), options)
+        }
+      ],
+      providerOptions: {
+        google: this.GOOGLE_SETTINGS as GoogleGenerativeAIProviderOptions
+      }
+    });
+
+    return text;
+  }
+
   private async prepareSystemPrompt(
     agent: Agent | undefined,
     userId: string,
     {
       imageGeneration = false,
       chess = false,
-      mcpServers = []
-    }: { imageGeneration?: boolean; chess?: boolean; mcpServers?: McpSession["servers"] } = {}
+      mcpServers = [],
+      participants
+    }: {
+      imageGeneration?: boolean;
+      chess?: boolean;
+      mcpServers?: McpSession["servers"];
+      participants?: GroupParticipant[];
+    } = {}
   ): Promise<string | undefined> {
     const user = await getUser(userId);
 
@@ -629,11 +713,16 @@ class AIService {
         .replace("{{character_definition}}", agent.instructions)
         .replace("{{verbosity}}", getVerbosityInstruction(agent.verbosity))
         .replaceAll("{{char}}", agent.name)
-        .replaceAll("{{user}}", user.username.charAt(0).toUpperCase() + user.username.slice(1));
+        .replaceAll("{{user}}", displayName(user.username));
 
       finalPrompt = baseInstructions
         ? baseInstructions + "\n\n" + toolGuidelines + "\n\n" + prompt
         : toolGuidelines + "\n\n" + prompt;
+    }
+
+    if (agent && participants) {
+      finalPrompt +=
+        "\n\n" + buildGroupPrompt(groupGuidelines, agent, participants, displayName(user.username));
     }
 
     const currentDate = new Date().toISOString().split("T")[0];

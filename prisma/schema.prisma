@@ -23,6 +23,8 @@ model Agent {
   user                User                 @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "agent_userId_user_id_fk")
   agentUsers          AgentUser[]
   conversations       Conversation[]
+  conversationAgents  ConversationAgent[]
+  messages            Message[]
   sharedConversations SharedConversation[]
   preferredModel      Model?               @relation(fields: [preferredModelId], references: [id], onUpdate: Cascade, map: "agent_preferredModelId_model_id_fk")
 
@@ -93,6 +95,10 @@ model Conversation {
   isImporting         Boolean              @default(false)
   isPinned            Boolean              @default(false)
   folderId            String?              @db.Char(36)
+  /// How turns are taken when the conversation has several agents (see ConversationAgent)
+  discussionMode      DiscussionMode       @default(roundTable)
+  /// In autonomous mode, the most agent replies in a row before the user's next message
+  maxAutoTurns        Int                  @default(6)
   createdAt           DateTime             @default(now()) @db.Timestamp(3)
   updatedAt           DateTime             @default(now()) @updatedAt @db.Timestamp(3)
   agent               Agent?               @relation(fields: [agentId], references: [id], onUpdate: NoAction, map: "conversation_agentId_agent_id_fk")
@@ -100,6 +106,7 @@ model Conversation {
   model               Model?               @relation(fields: [modelId], references: [id], map: "conversation_modelId_model_id_fk")
   currentMessage      Message?             @relation(fields: [currentNode], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "conversation_currentNode_message_id_fk")
   conversationUsers   ConversationUser[]
+  conversationAgents  ConversationAgent[]
   messages            Message[]            @relation("message_conversationIdToconversation")
   sharedConversations SharedConversation[]
 
@@ -109,6 +116,21 @@ model Conversation {
   @@index([modelId], map: "conversation_modelId_model_id_fk")
   @@fulltext([name])
   @@map("conversation")
+}
+
+/// The agents taking part in a multi-agent conversation, in speaking order.
+/// A conversation with rows here is a group conversation; its `agentId` is null.
+model ConversationAgent {
+  conversationId String       @db.Char(36)
+  agentId        String       @db.Char(36)
+  position       Int          @default(0)
+  createdAt      DateTime     @default(now()) @db.Timestamp(3)
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "conversationAgent_conversationId_conversation_id_fk")
+  agent          Agent        @relation(fields: [agentId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "conversationAgent_agentId_agent_id_fk")
+
+  @@id([conversationId, agentId])
+  @@index([agentId], map: "conversationAgent_agentId_agent_id_fk")
+  @@map("conversationAgent")
 }
 
 model ConversationUser {
@@ -146,6 +168,8 @@ model Message {
   content        String         @db.MediumText
   role           MessageRole
   modelId        String?        @db.VarChar(100)
+  /// The agent that wrote the message, in a multi-agent conversation
+  agentId        String?        @db.Char(36)
   parentId       String?        @db.Char(36)
   isInternal     Boolean        @default(false)
   createdAt      DateTime       @default(now()) @db.Timestamp(3)
@@ -156,7 +180,9 @@ model Message {
   user           User?          @relation(fields: [userId], references: [id], onUpdate: NoAction, map: "message_userId_user_id_fk")
   Conversation   Conversation[]
   model          Model?         @relation(fields: [modelId], references: [id], onUpdate: Cascade, map: "message_modelId_model_id_fk")
+  agent          Agent?         @relation(fields: [agentId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "message_agentId_agent_id_fk")
 
+  @@index([agentId], map: "message_agentId_agent_id_fk")
   @@index([conversationId], map: "message_conversationId_conversation_id_fk")
   @@index([parentId], map: "message_parentId_message_id_fk")
   @@index([userId], map: "message_userId_user_id_fk")
@@ -213,6 +239,8 @@ model SharedMessage {
   content              String             @db.MediumText
   parts                Json
   role                 String             @db.VarChar(20)
+  /// The agent's name at the time of sharing, for multi-agent conversations
+  agentName            String?            @db.VarChar(255)
   parentId             String?            @db.Char(36)
   createdAt            DateTime           @default(now()) @db.Timestamp(3)
   updatedAt            DateTime           @default(now()) @updatedAt @db.Timestamp(3)
@@ -245,6 +273,11 @@ model User {
   sharedConversations    SharedConversation[]
 
   @@map("user")
+}
+
+enum DiscussionMode {
+  roundTable
+  autonomous
 }
 
 enum McpAuthType {

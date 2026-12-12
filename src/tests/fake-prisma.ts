@@ -4,8 +4,8 @@ import { v4 as uuidv4 } from "uuid";
 /**
  * A small in-memory stand-in for the Prisma client, covering the query shapes
  * the services use: equality and `in` filters, `OR`/`AND`, `some` on the
- * `conversationUsers` and `agentUsers` relations, `include` of `messages` and
- * `model`, `select`, single-field `orderBy`, nested `create`, and the usual
+ * `conversationUsers` and `agentUsers` relations, `include` of `messages`,
+ * `conversationAgents`, `model` and `agent`, `select`, single-field `orderBy`, nested `create`, and the usual
  * find/create/update/delete families. Timestamps come from a ticking clock so
  * creation order is deterministic.
  */
@@ -20,6 +20,7 @@ export interface FakePrismaOptions {
 const RELATIONS: Record<string, Record<string, { table: string; foreignKey: string }>> = {
   conversation: {
     conversationUsers: { table: "conversationUser", foreignKey: "conversationId" },
+    conversationAgents: { table: "conversationAgent", foreignKey: "conversationId" },
     messages: { table: "message", foreignKey: "conversationId" },
     sharedConversations: { table: "sharedConversation", foreignKey: "conversationId" }
   },
@@ -33,7 +34,11 @@ const RELATIONS: Record<string, Record<string, { table: string; foreignKey: stri
 
 const LOOKUPS: Record<string, Record<string, { table: string; localKey: string }>> = {
   conversation: { model: { table: "model", localKey: "modelId" } },
-  message: { model: { table: "model", localKey: "modelId" } },
+  message: {
+    model: { table: "model", localKey: "modelId" },
+    agent: { table: "agent", localKey: "agentId" }
+  },
+  conversationAgent: { agent: { table: "agent", localKey: "agentId" } },
   agent: { preferredModel: { table: "model", localKey: "preferredModelId" } },
   folder: { user: { table: "user", localKey: "userId" } },
   apiKey: { user: { table: "user", localKey: "userId" } }
@@ -46,12 +51,15 @@ const DEFAULTS: Record<string, Row> = {
     currentNode: null,
     isImporting: false,
     isPinned: false,
-    folderId: null
+    folderId: null,
+    discussionMode: "roundTable",
+    maxAutoTurns: 6
   },
-  message: { userId: null, modelId: null, parentId: null, isInternal: false },
+  message: { userId: null, modelId: null, agentId: null, parentId: null, isInternal: false },
   conversationUser: {},
+  conversationAgent: { position: 0 },
   sharedConversation: { agentId: null },
-  sharedMessage: { parentId: null },
+  sharedMessage: { parentId: null, agentName: null },
   model: {
     reasoningType: "none",
     supportsTools: true,

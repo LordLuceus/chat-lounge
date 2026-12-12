@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   addConversationMessage: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
   getConversationMessage: vi.fn(),
   getLastSummary: vi.fn(async (): Promise<unknown> => null),
+  nameConversation: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
   isChessEngineAvailable: vi.fn(() => false),
   createMcpSession: vi.fn()
 }));
@@ -32,7 +33,8 @@ vi.mock("$lib/server/agents-service", () => ({ getAgentByName: mocks.getAgentByN
 vi.mock("$lib/server/conversations-service", () => ({
   addConversationMessage: mocks.addConversationMessage,
   getConversationMessage: mocks.getConversationMessage,
-  getLastSummary: mocks.getLastSummary
+  getLastSummary: mocks.getLastSummary,
+  nameConversation: mocks.nameConversation
 }));
 vi.mock("$lib/server/r2-storage", () => ({ uploadGeneratedImageToR2: vi.fn() }));
 vi.mock("$lib/server/chess/engine-pool", () => ({
@@ -442,7 +444,8 @@ describe("AIService.run persistence", () => {
       undefined,
       false,
       undefined,
-      MODEL.id
+      MODEL.id,
+      undefined
     );
   });
 
@@ -465,7 +468,8 @@ describe("AIService.run persistence", () => {
       undefined,
       false,
       true,
-      MODEL.id
+      MODEL.id,
+      undefined
     ]);
   });
 
@@ -537,6 +541,118 @@ describe("AIService.run persistence", () => {
       type: "adaptive",
       blockBinding: { prefixMismatchBehavior: "drop_block" }
     });
+  });
+});
+
+describe("AIService.run in a group conversation", () => {
+  const ada = { id: "a1", name: "Ada", instructions: "Be precise.", type: "default" };
+  const group = {
+    participants: [
+      { id: "a1", name: "Ada", description: "Mathematician" },
+      { id: "a2", name: "Alan", description: null }
+    ]
+  };
+  const messages = [
+    user("u1", "user", "Thoughts?"),
+    { ...user("m1", "assistant", "Mine first."), metadata: { agentId: "a2", agentName: "Alan" } }
+  ];
+
+  function runTurn(extra: Partial<typeof group & { nameConversation: boolean }> = {}) {
+    return new AIService("anthropic" as never, "key").run(
+      messages,
+      MODEL,
+      "user_1",
+      ada as unknown as AgentWithUsage,
+      "c1",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      [],
+      { ...group, ...extra }
+    );
+  }
+
+  it("shows the model the conversation from the speaking agent's side", async () => {
+    await runTurn();
+    const { options, finish } = lastCall();
+
+    // The other agent's reply and the user's message are one user turn for Ada.
+    expect(options.messages).toHaveLength(1);
+    expect(options.messages[0].role).toBe("user");
+    const sent = options.messages[0].parts.map((part: { text: string }) => part.text).join("\n");
+    expect(sent).toContain('<turn speaker="Alice" role="user">');
+    expect(sent).toContain('<turn speaker="Alan">\nMine first.\n</turn>');
+    expect(sent).toContain("It is now Ada's turn to speak");
+
+    expect(options.system).toContain("<special_instructions>\n\nBe precise.");
+    expect(options.system).toContain("<group_conversation>");
+    expect(options.system).toContain("You are Ada, taking part in a group conversation");
+    expect(options.system).toContain("- Alan");
+    expect(options.system).not.toContain("- Ada: Mathematician");
+    expect(options.system.indexOf("</group_conversation>")).toBeLessThan(
+      options.system.indexOf("<metadata>")
+    );
+
+    // The reply is a new message, never a continuation of Alan's.
+    expect(finish.originalMessages).toBeUndefined();
+  });
+
+  it("saves the reply under its agent, without the user's message it didn't follow", async () => {
+    await runTurn();
+    const reply = { id: "r", role: "assistant", parts: [{ type: "text", text: "Agreed." }] };
+    await lastCall().finish.onFinish({ responseMessage: reply });
+
+    expect(mocks.addConversationMessage).toHaveBeenCalledOnce();
+    expect(mocks.addConversationMessage).toHaveBeenCalledWith(
+      "c1",
+      reply.parts,
+      "assistant",
+      undefined,
+      undefined,
+      false,
+      undefined,
+      MODEL.id,
+      "a1"
+    );
+    expect(mocks.nameConversation).not.toHaveBeenCalled();
+  });
+
+  it("titles the conversation after its first exchange", async () => {
+    await runTurn({ nameConversation: true });
+    const reply = { id: "r", role: "assistant", parts: [{ type: "text", text: "Agreed." }] };
+    await lastCall().finish.onFinish({ responseMessage: reply });
+
+    expect(mocks.nameConversation).toHaveBeenCalledWith(
+      "c1",
+      "user_1",
+      [...messages, { role: "assistant", parts: reply.parts }],
+      MODEL.id
+    );
+  });
+
+  it("saves nothing for a turn that was stopped before it said anything", async () => {
+    await runTurn();
+    await lastCall().finish.onFinish({
+      responseMessage: { id: "r", role: "assistant", parts: [] }
+    });
+    expect(mocks.addConversationMessage).not.toHaveBeenCalled();
+  });
+
+  it("asks a model who speaks next", async () => {
+    mocks.generateText.mockResolvedValueOnce({ text: "Alan" });
+    const answer = await new AIService("openai" as never, "key").chooseNextSpeaker(
+      group.participants,
+      [{ speaker: "Alice (user)", content: "Thoughts?" }],
+      "gpt-mini",
+      "alice",
+      { lastSpeaker: "Ada" }
+    );
+    expect(answer).toBe("Alan");
+    const prompt = mocks.generateText.mock.calls.at(-1)![0].messages[0].content;
+    expect(prompt).toContain("a user (Alice)");
+    expect(prompt).toContain("Ada has just spoken and can't be picked.");
   });
 });
 

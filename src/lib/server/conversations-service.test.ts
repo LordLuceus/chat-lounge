@@ -41,6 +41,9 @@ const {
   shareConversation,
   updateConversation,
   updateConversationMessage,
+  updateGroupSettings,
+  nameConversation,
+  getSharedConversation,
   addToFolder
 } = await import("./conversations-service");
 const { saveApiKey } = await import("./api-keys-service");
@@ -566,5 +569,199 @@ describe("bulk operations", () => {
     await addToFolder(USER, id, "folder-1");
     expect((await getConversation(USER, id)).folderId).toBe("folder-1");
     await expect(addToFolder(USER, id, "missing")).rejects.toThrow(/Folder not found/);
+  });
+});
+
+describe("group conversations", () => {
+  /** Three agents USER owns, and one that belongs to someone else and is private. */
+  async function seedAgents() {
+    const agents: Record<string, string> = {};
+    for (const [name, owner] of [
+      ["Ada", USER],
+      ["Alan", USER],
+      ["Grace", USER],
+      ["Private", OTHER_USER]
+    ]) {
+      const agent = await prisma.current.agent.create({
+        data: { name, userId: owner, instructions: `You are ${name}.`, description: `${name}!` }
+      });
+      await prisma.current.agentUser.create({
+        data: { agentId: agent.id, userId: owner, isOwner: true }
+      });
+      agents[name] = agent.id;
+    }
+    return agents;
+  }
+
+  const base = { agentId: null, modelId: MODEL.id, userId: USER, messages: [] };
+
+  it("creates an empty conversation with its agents in speaking order", async () => {
+    const agents = await seedAgents();
+    const created = await createConversation({
+      ...base,
+      agentId: agents.Grace,
+      agentIds: [agents.Alan, agents.Ada, agents.Alan],
+      discussionMode: "autonomous",
+      maxAutoTurns: 50
+    });
+
+    expect(created.name).toBe("Alan and Ada");
+    expect(created.agentId).toBeNull();
+    expect(created.discussionMode).toBe("autonomous");
+    expect(created.maxAutoTurns).toBe(20);
+    expect(created.participants).toEqual([
+      { id: agents.Alan, name: "Alan", description: "Alan!" },
+      { id: agents.Ada, name: "Ada", description: "Ada!" }
+    ]);
+    expect(naming.generateConversationName).not.toHaveBeenCalled();
+  });
+
+  it("refuses too few agents, agents the user can't use, and unknown modes", async () => {
+    const agents = await seedAgents();
+    await expect(createConversation({ ...base, agentIds: [agents.Ada] })).rejects.toThrow(
+      /between 2 and 6 agents/
+    );
+    await expect(
+      createConversation({ ...base, agentIds: [agents.Ada, agents.Ada] })
+    ).rejects.toThrow(/between 2 and 6 agents/);
+    await expect(
+      createConversation({ ...base, agentIds: [agents.Ada, agents.Private] })
+    ).rejects.toThrow("Agent not found");
+    await expect(
+      createConversation({
+        ...base,
+        agentIds: [agents.Ada, agents.Alan],
+        discussionMode: "chaos" as never
+      })
+    ).rejects.toThrow("Unknown discussion mode");
+    expect(prisma.current.$tables.conversation).toHaveLength(0);
+  });
+
+  it("chains agents' replies one after another and records who wrote each", async () => {
+    const agents = await seedAgents();
+    const { id } = await createConversation({ ...base, agentIds: [agents.Ada, agents.Alan] });
+    const say = (content: string, agentId: string, regenerate = false) =>
+      addConversationMessage(
+        id,
+        text(content),
+        "assistant",
+        undefined,
+        undefined,
+        false,
+        regenerate,
+        MODEL.id,
+        agentId
+      );
+
+    // An agent can open the conversation, and another can follow straight on.
+    await say("Ada opens", agents.Ada);
+    await say("Alan follows", agents.Alan);
+    await addConversationMessage(id, text("Q1"), "user", USER);
+    await say("Ada answers", agents.Ada);
+    await say("Alan answers", agents.Alan);
+    await say("Alan answers again", agents.Alan, true);
+
+    expect(await activeBranch(id)).toEqual([
+      "Ada opens",
+      "Alan follows",
+      "Q1",
+      "Ada answers",
+      "Alan answers again"
+    ]);
+
+    const conversation = await getConversation(USER, id);
+    const byText = (content: string) => conversation.messages.find((m) => m.content === content)!;
+    expect(byText("Alan follows").parentId).toBe(byText("Ada opens").id);
+    // The regenerated reply is a sibling of the one it replaces.
+    expect(byText("Alan answers again").parentId).toBe(byText("Ada answers").id);
+    expect(byText("Alan answers").parentId).toBe(byText("Ada answers").id);
+
+    const branch = getConversationMessages(conversation);
+    expect(branch.map((m) => m.metadata)).toEqual([
+      { agentId: agents.Ada, agentName: "Ada" },
+      { agentId: agents.Alan, agentName: "Alan" },
+      undefined,
+      { agentId: agents.Ada, agentName: "Ada" },
+      { agentId: agents.Alan, agentName: "Alan" }
+    ]);
+  });
+
+  it("changes the agents and how they take turns", async () => {
+    const agents = await seedAgents();
+    const { id } = await createConversation({ ...base, agentIds: [agents.Ada, agents.Alan] });
+
+    const updated = await updateGroupSettings(USER, id, {
+      agentIds: [agents.Grace, agents.Ada],
+      discussionMode: "autonomous",
+      maxAutoTurns: 3
+    });
+    expect(updated.participants.map((agent) => agent.name)).toEqual(["Grace", "Ada"]);
+    expect(updated.discussionMode).toBe("autonomous");
+    expect(updated.maxAutoTurns).toBe(3);
+
+    // The mode alone can change, leaving the agents as they are.
+    const modeOnly = await updateGroupSettings(USER, id, { discussionMode: "roundTable" });
+    expect(modeOnly.participants.map((agent) => agent.name)).toEqual(["Grace", "Ada"]);
+    expect(modeOnly.discussionMode).toBe("roundTable");
+
+    await expect(updateGroupSettings(USER, id, { agentIds: [agents.Ada] })).rejects.toThrow(
+      /between 2 and 6 agents/
+    );
+    await expect(
+      updateGroupSettings(USER, id, { agentIds: [agents.Ada, agents.Private] })
+    ).rejects.toThrow("Agent not found");
+    expect((await getConversation(USER, id)).participants).toHaveLength(2);
+  });
+
+  it("keeps group settings to group conversations and their members", async () => {
+    const agents = await seedAgents();
+    const plain = await conversationWithExchange();
+    await expect(
+      updateGroupSettings(USER, plain, { agentIds: [agents.Ada, agents.Alan] })
+    ).rejects.toThrow("Not a group conversation");
+
+    const { id } = await createConversation({ ...base, agentIds: [agents.Ada, agents.Alan] });
+    await expect(
+      updateGroupSettings(OTHER_USER, id, { discussionMode: "autonomous" })
+    ).rejects.toThrow();
+  });
+
+  it("titles a conversation from its first exchange when the user has a key", async () => {
+    const agents = await seedAgents();
+    const { id } = await createConversation({ ...base, agentIds: [agents.Ada, agents.Alan] });
+    const exchange = [
+      { role: "user" as const, parts: text("Q1") },
+      { role: "assistant" as const, parts: text("A1") }
+    ];
+
+    await nameConversation(id, USER, exchange, MODEL.id);
+    expect((await getConversation(USER, id)).name).toBe("Ada and Alan");
+
+    await giveApiKey();
+    await nameConversation(id, USER, exchange, MODEL.id);
+    expect((await getConversation(USER, id)).name).toBe("Generated Title");
+  });
+
+  it("shares each reply with its agent's name", async () => {
+    const agents = await seedAgents();
+    const { id } = await createConversation({ ...base, agentIds: [agents.Ada, agents.Alan] });
+    await addConversationMessage(id, text("Q1"), "user", USER);
+    await addConversationMessage(
+      id,
+      text("A1"),
+      "assistant",
+      undefined,
+      undefined,
+      false,
+      false,
+      MODEL.id,
+      agents.Ada
+    );
+
+    const shared = await getSharedConversation(await shareConversation(id, USER));
+    expect(shared!.sharedMessages.map((m) => [m.content, m.agentName ?? null])).toEqual([
+      ["Q1", null],
+      ["A1", "Ada"]
+    ]);
   });
 });

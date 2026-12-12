@@ -6,7 +6,8 @@
   import { toast } from "svelte-sonner";
 
   interface Props {
-    message: UIMessage;
+    /** `agentName` is set on replies shared from a multi-agent conversation. */
+    message: UIMessage & { agentName?: string | null };
   }
 
   const { message }: Props = $props();
@@ -18,7 +19,7 @@
 </script>
 
 {#if message.role === "user" || message.role === "assistant"}
-  <MessageContent {message} showUserAvatar={false} />
+  <MessageContent {message} showUserAvatar={false} speakerName={message.agentName ?? undefined} />
 
   {#if message.role === "assistant"}
     <div class="message-actions">

@@ -245,4 +245,115 @@ describe("POST /api/chat", () => {
     const [messages] = mocks.run.mock.calls[0] as unknown[];
     expect((messages as { parts: unknown[] }[])[0].parts).toEqual([youtube]);
   });
+
+  describe("in a group conversation", () => {
+    const participants = [
+      { id: "a1", name: "Ada", description: null },
+      { id: "a2", name: "Alan", description: null }
+    ];
+    const reply = {
+      role: "assistant",
+      parts: text("Mine first."),
+      metadata: { agentId: "a2", agentName: "Alan" }
+    };
+    const placeholder = {
+      role: "assistant",
+      parts: [],
+      metadata: { agentId: "a1", agentName: "Ada" }
+    };
+
+    beforeEach(() => {
+      mocks.getConversation.mockResolvedValue({
+        id: "c1",
+        modelId: MODEL.id,
+        participants,
+        messages: [{ id: "m0" }]
+      });
+      mocks.getAgent.mockResolvedValue({ id: "a1", name: "Ada", preferredModelId: null });
+    });
+
+    it("gives the named agent a turn, without the placeholder its reply streams into", async () => {
+      const sent = [{ role: "user", parts: text("hi") }, reply];
+      await post({ conversationId: "c1", agentId: "a1", messages: [...sent, placeholder] });
+
+      const call = mocks.run.mock.calls[0] as unknown[];
+      expect(call[0]).toEqual(sent);
+      expect(call[3]).toMatchObject({ id: "a1" });
+      expect(call[11]).toEqual({ participants, nameConversation: false });
+    });
+
+    it("titles the conversation on its first turn", async () => {
+      mocks.getConversation.mockResolvedValue({
+        id: "c1",
+        modelId: MODEL.id,
+        participants,
+        messages: []
+      });
+      await post({ conversationId: "c1", agentId: "a1" });
+      expect(mocks.run.mock.calls[0][11]).toMatchObject({ nameConversation: true });
+    });
+
+    it("refuses agents that aren't part of the conversation", async () => {
+      await expect(post({ conversationId: "c1" })).rejects.toMatchObject({ status: 400 });
+      mocks.getAgent.mockResolvedValue({ id: "a9", name: "Stranger" });
+      await expect(post({ conversationId: "c1", agentId: "a9" })).rejects.toMatchObject({
+        status: 400,
+        body: { message: "That agent isn't part of this conversation" }
+      });
+      expect(mocks.run).not.toHaveBeenCalled();
+    });
+
+    it("answers with the agent's preferred model when the user has a key for it", async () => {
+      const gemini = { ...MODEL, id: "gemini-x", provider: "google", reasoningType: "hybrid" };
+      mocks.getAgent.mockResolvedValue({ id: "a1", name: "Ada", preferredModelId: "gemini-x" });
+      mocks.getModel.mockImplementation(async (id: string) => (id === "gemini-x" ? gemini : MODEL));
+
+      await post({ conversationId: "c1", agentId: "a1", thinking: false, thinkingPreferred: true });
+
+      const call = mocks.run.mock.calls[0] as unknown[];
+      expect(call[1]).toBe(gemini);
+      // Thinking follows the agent's model, not the one selected in the chat.
+      expect(call[7]).toBe(true);
+      // The conversation keeps the model the user selected.
+      expect(mocks.updateConversation).not.toHaveBeenCalled();
+    });
+
+    it("falls back to the conversation's model without a key or when the model is gone", async () => {
+      mocks.getAgent.mockResolvedValue({ id: "a1", name: "Ada", preferredModelId: "claude-x" });
+      mocks.getModel.mockImplementation(async (id: string) =>
+        id === "claude-x" ? { ...MODEL, id, provider: "anthropic" } : MODEL
+      );
+      await post({ conversationId: "c1", agentId: "a1", thinking: true });
+      expect(mocks.run.mock.calls[0][1]).toBe(MODEL);
+      // MODEL has no reasoning type, so it doesn't think whatever the chat asked.
+      expect(mocks.run.mock.calls[0][7]).toBe(false);
+
+      mocks.getModel.mockImplementation(async (id: string) => {
+        if (id === "claude-x") throw new Error("Model not found");
+        return MODEL;
+      });
+      await post({ conversationId: "c1", agentId: "a1" });
+      expect(mocks.run.mock.calls[1][1]).toBe(MODEL);
+    });
+
+    it("hides a new video from an agent whose model can't take it, but saves it", async () => {
+      const video = {
+        type: "file",
+        url: "https://x/clip.mp4",
+        mediaType: "video/mp4",
+        filename: "clip.mp4"
+      };
+      await post({
+        conversationId: "c1",
+        agentId: "a1",
+        messages: [{ role: "user", parts: [video] }]
+      });
+
+      const call = mocks.run.mock.calls[0] as unknown[];
+      expect((call[0] as { parts: unknown[] }[])[0].parts).toEqual([
+        { type: "text", text: "[Video not shown to this model: clip.mp4]" }
+      ]);
+      expect(call[11]).toMatchObject({ newMessageParts: [video] });
+    });
+  });
 });

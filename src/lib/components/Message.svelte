@@ -5,7 +5,7 @@
   import Tts from "$lib/components/TTS.svelte";
   import * as AlertDialog from "$lib/components/ui/alert-dialog";
   import { Button } from "$lib/components/ui/button";
-  import { formatMessageContent } from "$lib/helpers";
+  import { formatMessageContent, getMessageSpeaker } from "$lib/helpers";
   import { conversationStore } from "$lib/stores";
   import type { DBMessage } from "$lib/types/db";
   import type { Message } from "@prisma/client";
@@ -29,6 +29,13 @@
   const { message, siblings = [], onEdit, isLoading, isLastMessage }: Props = $props();
 
   let rewindDialogOpen = $state(false);
+
+  // In a multi-agent conversation each reply is labelled with its agent.
+  const speakerName = $derived(
+    message.role === "assistant" && $conversationStore?.participants?.length
+      ? getMessageSpeaker(message)?.agentName
+      : undefined
+  );
 
   async function copyToClipboard() {
     await navigator.clipboard.writeText(formatMessageContent(message.parts));
@@ -78,6 +85,7 @@
     <MessageContent
       {message}
       {user}
+      {speakerName}
       modelName={message.role === "assistant" &&
       "model" in message &&
       message.model &&

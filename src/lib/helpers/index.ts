@@ -5,6 +5,7 @@ export * from "./conversation-helpers";
 export * from "./created-file";
 export * from "./filename";
 export * from "./generated-image";
+export * from "./group-chat";
 export * from "./math-delimiters";
 export * from "./set-model-id";
 export * from "./tts-cleanup";

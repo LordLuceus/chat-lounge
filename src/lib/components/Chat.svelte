@@ -12,11 +12,17 @@
   import {
     createAttachedFilePart,
     decodeTextFile,
+    findMentionedAgents,
     formatMessageContent,
     getMessageSiblings,
+    getMessageSpeaker,
+    isEmptyAssistantMessage,
     MAX_TEXT_ATTACHMENT_BYTES,
     sanitizeFilename,
-    TEXT_FILE_ACCEPT
+    speakerMetadata,
+    TEXT_FILE_ACCEPT,
+    type DiscussionMode,
+    type GroupParticipant
   } from "$lib/helpers";
   import type { ApiKeyMap } from "$lib/helpers/api-key-utils";
   import type { ConversationWithMessageMap } from "$lib/server/conversations-service";
@@ -71,6 +77,10 @@
     selectedModelId?: string | undefined;
     initialMessages?: DBMessage[] | undefined;
     folderId?: string | undefined;
+    /** Set for a multi-agent conversation: its agents and how they take turns. */
+    group?:
+      | { participants: GroupParticipant[]; discussionMode: DiscussionMode; maxAutoTurns: number }
+      | undefined;
   }
 
   let {
@@ -79,7 +89,8 @@
     modelGroups,
     selectedModelId = $bindable(undefined),
     initialMessages = undefined,
-    folderId = undefined
+    folderId = undefined,
+    group = undefined
   }: Props = $props();
 
   let chatForm: HTMLFormElement | null = $state(null);
@@ -240,6 +251,200 @@
   });
 
   const visibleMessages = $derived(chat.messages.slice(-visibleMessageCount));
+
+  // Multi-agent conversations. Each agent's reply is a request of its own:
+  // the chat adds an empty assistant message carrying the agent's name, and
+  // the reply streams into it. A round is a series of such turns: in a round
+  // table, every agent (or the ones the message @mentions) in order; in an
+  // autonomous discussion, whoever the server picks after each reply, until
+  // it hands back to the user or the turn limit is reached.
+  const participants = $derived(group?.participants ?? []);
+  const isGroup = $derived(participants.length > 0);
+
+  let roundActive = $state(false);
+  let roundStatus = $state("");
+  let stopRequested = false;
+  // The turns a failed round still had to take, for "Try again".
+  let failedRound: {
+    queue: GroupParticipant[];
+    extra: Record<string, unknown>;
+    autonomous: boolean;
+    newMessage?: string;
+  } | null = $state(null);
+
+  const busy = $derived(roundActive || chat.status === "streaming" || chat.status === "submitted");
+
+  const lastSpeaker = $derived.by(() => {
+    const last = chat.messages.at(-1);
+    if (last?.role !== "assistant") return undefined;
+    const speaker = getMessageSpeaker(last);
+    return participants.find((agent) => agent.id === speaker?.agentId);
+  });
+
+  function requestBody(extra: Record<string, unknown> = {}) {
+    return {
+      modelId: selectedModelId,
+      agentId: agent?.id,
+      conversationId: $conversationStore?.id,
+      thinking,
+      ...extra
+    };
+  }
+
+  /** One agent's turn. Resolves to whether the round can carry on. */
+  async function speak(speaker: GroupParticipant, extra: Record<string, unknown>) {
+    roundStatus = `${speaker.name} is replying…`;
+    await chat.sendMessage(
+      {
+        role: "assistant",
+        parts: [],
+        metadata: speakerMetadata(speaker)
+      } as unknown as Parameters<typeof chat.sendMessage>[0],
+      {
+        body: requestBody({
+          ...extra,
+          agentId: speaker.id,
+          // The agent may answer with its own model, so the server decides
+          // whether to think; this is the user's preference for hybrid models.
+          thinkingPreferred: thinkingMode.current
+        })
+      }
+    );
+
+    // A turn that failed or was stopped before any output leaves its
+    // placeholder behind.
+    if (isEmptyAssistantMessage(chat.messages.at(-1))) {
+      chat.messages = chat.messages.slice(0, -1);
+    }
+    return chat.status !== "error" && !stopRequested;
+  }
+
+  async function chooseNextSpeaker(required: boolean, newMessage?: string) {
+    roundStatus = "Choosing who speaks next…";
+    try {
+      const response = await fetch(`/api/conversations/${$conversationStore?.id}/next-speaker`, {
+        method: "POST",
+        body: JSON.stringify({ required, newMessage })
+      });
+      if (!response.ok) return undefined;
+      const { agentId } = await response.json();
+      return participants.find((speaker) => speaker.id === agentId);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Runs a round: the queued agents speak in order and, in an autonomous
+   * discussion, the server then picks further speakers. `extra` goes with the
+   * first turn's request, which is the one that saves the user's message.
+   */
+  async function runRound(
+    queue: GroupParticipant[],
+    {
+      extra = {},
+      autonomous = false,
+      newMessage
+    }: { extra?: Record<string, unknown>; autonomous?: boolean; newMessage?: string } = {}
+  ) {
+    if (!group || roundActive) return;
+    roundActive = true;
+    stopRequested = false;
+    failedRound = null;
+    followups = [];
+
+    const pending = [...queue];
+    const limit = autonomous ? group.maxAutoTurns : pending.length;
+    let turns = 0;
+
+    try {
+      while (turns < limit && !stopRequested) {
+        let speaker = pending.shift();
+        if (!speaker && autonomous) {
+          speaker = await chooseNextSpeaker(turns === 0, turns === 0 ? newMessage : undefined);
+          if (stopRequested) break;
+        }
+        if (!speaker) break;
+
+        const turnExtra = turns === 0 ? extra : {};
+        const carryOn = await speak(speaker, turnExtra);
+        if (chat.status === "error") {
+          failedRound = {
+            queue: [speaker, ...pending],
+            extra: turnExtra,
+            autonomous,
+            newMessage: turns === 0 ? newMessage : undefined
+          };
+        }
+        if (!carryOn) break;
+        turns++;
+      }
+    } finally {
+      roundActive = false;
+      roundStatus = "";
+      // The conversation isn't synced from the server mid-round (see below).
+      client.invalidateQueries({ queryKey: ["conversations"] });
+    }
+  }
+
+  /** Starts the round that answers a message the user just sent or edited. */
+  function answerUserMessage(text: string, extra: Record<string, unknown> = {}) {
+    if (!group) return;
+    const mentioned = findMentionedAgents(text, participants);
+    if (group.discussionMode === "autonomous") {
+      return runRound(mentioned, { extra, autonomous: true, newMessage: text });
+    }
+    return runRound(mentioned.length > 0 ? mentioned : participants, { extra });
+  }
+
+  function stopGenerating() {
+    stopRequested = true;
+    chat.stop();
+  }
+
+  function regenerateLast() {
+    followups = [];
+    if (!isGroup) {
+      chat.regenerate({ body: requestBody({ regenerate: true }) });
+      return;
+    }
+    if (!lastSpeaker) return;
+    const speaker = lastSpeaker;
+    chat.messages = chat.messages.slice(0, -1);
+    runRound([speaker], { extra: { regenerate: true } });
+  }
+
+  function retry() {
+    if (!isGroup) {
+      chat.regenerate({ body: requestBody() });
+    } else if (failedRound) {
+      const { queue, ...options } = failedRound;
+      runRound(queue, options);
+    }
+  }
+
+  /** Sends a new user message, to the model or, in a group, to the agents. */
+  function sendUserMessage(
+    parts: UIMessagePart<UIDataTypes, UITools>[],
+    extra: Record<string, unknown> = {}
+  ) {
+    if (isGroup) {
+      if (roundActive) return;
+      // Like any unsaved message, it has none of the stored message's fields yet.
+      chat.messages = [
+        ...chat.messages,
+        { id: uuidv4(), role: "user", parts } as unknown as DBMessage
+      ];
+      answerUserMessage(formatMessageContent(parts.filter((part) => part.type === "text")), extra);
+      return;
+    }
+
+    // The cast is because a new message has none of the stored message's
+    // fields yet, which the text/files form of this call doesn't ask for.
+    chat.sendMessage({ parts } as unknown as Parameters<typeof chat.sendMessage>[0], {
+      body: requestBody(extra)
+    });
+  }
 
   let followups: string[] = $state([]);
   const followupsMutation = createMutation<string[]>(() => ({
@@ -573,6 +778,10 @@
   });
 
   onDestroy(() => {
+    // Leaving the conversation ends a round of agents' turns; the next turn
+    // would otherwise be sent on behalf of a chat that is no longer shown.
+    if (roundActive) stopGenerating();
+
     if (browser) {
       if (startSound) {
         startSound.pause();
@@ -631,6 +840,11 @@
 
   $effect(() => {
     if (voiceMessage) {
+      if (untrack(() => isGroup)) {
+        const text = voiceMessage;
+        untrack(() => sendUserMessage([{ type: "text", text }]));
+        return;
+      }
       chat.sendMessage(
         { text: voiceMessage },
         {
@@ -669,10 +883,12 @@
   // actions invalidate the conversation) still describes the previous branch;
   // applying it would show that branch with the streaming reply appended.
   // onFinish refetches the conversation, which brings in the final state.
+  // The same goes for a whole round of agents' turns in a group conversation,
+  // which refetches when it ends.
   $effect(() => {
     if (!initialMessages) return;
     const status = untrack(() => chat.status);
-    if (status === "streaming" || status === "submitted") return;
+    if (status === "streaming" || status === "submitted" || untrack(() => roundActive)) return;
     chat.messages = initialMessages;
   });
 
@@ -700,7 +916,12 @@
 
     await tick();
 
-    if (regenerate) {
+    if (regenerate && isGroup) {
+      // The agents answer the edited message the way they would a new one.
+      answerUserMessage(formatMessageContent(parts.filter((part) => part.type === "text")), {
+        editedMessageId: id
+      });
+    } else if (regenerate) {
       chat.regenerate({
         body: {
           modelId: selectedModelId,
@@ -778,6 +999,14 @@
       startSound.play();
     }
   });
+
+  const messagePlaceholder = $derived(
+    isGroup
+      ? "Message the group (@name addresses one agent):"
+      : agent
+        ? `Message ${agent.name}:`
+        : "Type your message:"
+  );
 </script>
 
 <svelte:window
@@ -815,30 +1044,19 @@
         {message}
         siblings={getMessageSiblings($conversationStore?.messages, message.id)}
         onEdit={handleEdit}
-        isLoading={chat.status === "streaming" || chat.status === "submitted"}
+        isLoading={busy}
         isLastMessage={message.id === chat.messages.at(-1)?.id}
       />
     {/each}
   </div>
   <div class="chat-actions flex space-x-2">
-    {#if chat.status === "streaming" || chat.status === "submitted"}
-      <Button onclick={chat.stop}>Stop generating</Button>
+    {#if busy}
+      <Button onclick={stopGenerating}>Stop generating</Button>
     {/if}
-    {#if chat.messages.length > 1 && chat.messages.at(-1)?.role === "assistant" && chat.status !== "streaming" && chat.status !== "submitted"}
-      <Button
-        onclick={() => {
-          followups = [];
-          chat.regenerate({
-            body: {
-              modelId: selectedModelId,
-              agentId: agent?.id,
-              conversationId: $conversationStore?.id,
-              regenerate: true,
-              thinking
-            }
-          });
-        }}>Regenerate</Button
-      >
+    {#if chat.messages.length > 1 && chat.messages.at(-1)?.role === "assistant" && !busy}
+      {#if !isGroup || lastSpeaker}
+        <Button onclick={regenerateLast}>Regenerate</Button>
+      {/if}
       <Button
         class="ml-2"
         onclick={() => followupsMutation.mutate()}
@@ -854,19 +1072,30 @@
     {#if chat.status === "error"}
       <p class="error">There was an error while getting a response from the AI.</p>
       <p>{chat.error?.message}</p>
-      <Button
-        onclick={() =>
-          chat.regenerate({
-            body: {
-              modelId: selectedModelId,
-              agentId: agent?.id,
-              conversationId: $conversationStore?.id,
-              thinking
-            }
-          })}>Try again</Button
-      >
+      {#if !isGroup || (failedRound && !roundActive)}
+        <Button onclick={retry}>Try again</Button>
+      {/if}
     {/if}
   </div>
+
+  {#if isGroup}
+    <!-- Announces whose turn it is while the agents reply to each other -->
+    <p class="round-status" role="status" aria-live="polite">{roundStatus}</p>
+    {#if !busy}
+      <div class="group-actions mb-2 flex flex-wrap gap-2" role="group" aria-label="Agents">
+        {#if group?.discussionMode === "autonomous" && chat.messages.length > 0}
+          <Button variant="outline" onclick={() => runRound([], { autonomous: true })}>
+            Continue discussion
+          </Button>
+        {/if}
+        {#each participants as participant (participant.id)}
+          <Button variant="outline" onclick={() => runRound([participant])}>
+            Let {participant.name} speak
+          </Button>
+        {/each}
+      </div>
+    {/if}
+  {/if}
 
   {#if followups.length}
     <div class="sr-only" role="alert">
@@ -896,6 +1125,12 @@
       // Check if any files are still uploading
       if (attachedFiles.some((f) => f.uploading)) {
         toast.error("Please wait for uploads to complete");
+        return;
+      }
+
+      // In a group conversation the agents finish their round first.
+      if (roundActive) {
+        toast.error("Please wait for the agents to finish, or stop them first");
         return;
       }
 
@@ -933,27 +1168,15 @@
       }));
 
       // Text files ride in the message itself as data parts, ahead of the
-      // text, so the model reads them before the request about them. The
-      // cast is because a new message has none of the stored message's
-      // fields yet, which the text/files form of this call doesn't ask for.
-      chat.sendMessage(
-        {
-          parts: [
-            ...fileParts,
-            ...textFiles.map((file) => createAttachedFilePart(file.filename, file.content ?? "")),
-            { type: "text", text: chatInput }
-          ]
-        } as unknown as Parameters<typeof chat.sendMessage>[0],
-        {
-          body: {
-            modelId: selectedModelId,
-            agentId: agent?.id,
-            conversationId: $conversationStore?.id,
-            thinking,
-            // Pass storage parts so server can save R2 keys to DB
-            storageParts: storageParts.length > 0 ? storageParts : undefined
-          }
-        }
+      // text, so the model reads them before the request about them.
+      sendUserMessage(
+        [
+          ...fileParts,
+          ...textFiles.map((file) => createAttachedFilePart(file.filename, file.content ?? "")),
+          { type: "text", text: chatInput }
+        ] as UIMessagePart<UIDataTypes, UITools>[],
+        // Pass storage parts so server can save R2 keys to DB
+        { storageParts: storageParts.length > 0 ? storageParts : undefined }
       );
 
       // Track storage parts for this message (for new conversation creation)
@@ -1046,7 +1269,7 @@
         type="button"
         variant="outline"
         onclick={() => fileInputRef?.click()}
-        disabled={chat.status === "streaming" || chat.status === "submitted"}
+        disabled={busy}
         aria-label={attachLabel}
       >
         <svg
@@ -1066,7 +1289,7 @@
         bind:value={chatInput}
         onkeydown={handleMessageSubmit}
         onpaste={handlePaste}
-        placeholder={agent ? `Message ${agent.name}:` : "Type your message:"}
+        placeholder={messagePlaceholder}
         class="chat-input flex-1"
         rows={1}
         cols={200}
@@ -1079,7 +1302,7 @@
       <Toggle bind:pressed={thinkingMode.current}>Think</Toggle>
     </div>
   {/if}
-  {#if apiKeys?.elevenlabs && chat.status !== "streaming" && chat.status !== "submitted"}
+  {#if apiKeys?.elevenlabs && !busy}
     <Recorder {setVoiceMessage} />
   {/if}
 

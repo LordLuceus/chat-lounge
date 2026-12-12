@@ -47,5 +47,17 @@ export const POST = (async ({ locals, request }) => {
   const data: ConversationCreateOptions = await request.json();
   data.userId = userId;
 
+  // A group conversation is created empty, with its agents; the choice of
+  // agents is the one part of the request that can be wrong.
+  if (data.agentIds) {
+    try {
+      return json(await createConversation({ ...data, agentId: null, messages: [] }), {
+        status: 201
+      });
+    } catch (err) {
+      return error(400, err instanceof Error ? err.message : "Could not create the conversation");
+    }
+  }
+
   return json(await createConversation(data), { status: 201 });
 }) satisfies RequestHandler;

@@ -1,8 +1,9 @@
 <script lang="ts">
   import { page } from "$app/state";
   import Chat from "$lib/components/Chat.svelte";
+  import GroupChatSettings from "$lib/components/GroupChatSettings.svelte";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu";
-  import { formatMessageContent, getConversationMessages } from "$lib/helpers";
+  import { formatMessageContent, getConversationMessages, getMessageSpeaker } from "$lib/helpers";
   import type { ConversationWithMessageMap } from "$lib/server/conversations-service";
   import { conversationStore } from "$lib/stores";
   import type { DBMessage } from "$lib/types/db";
@@ -36,16 +37,31 @@
 
   let selectedModelId = $derived(page.data.conversation.modelId);
 
+  // A conversation with several agents: who they are and how they take turns.
+  const group = $derived(
+    $conversationStore?.participants?.length
+      ? {
+          participants: $conversationStore.participants,
+          discussionMode: $conversationStore.discussionMode,
+          maxAutoTurns: $conversationStore.maxAutoTurns
+        }
+      : undefined
+  );
+
+  // In a group conversation each reply carries the agent that wrote it.
+  function assistantName(message: DBMessage) {
+    return getMessageSpeaker(message)?.agentName ?? page.data.agent?.name ?? "Assistant";
+  }
+
   function exportChatAsText(messages: DBMessage[], userName?: string | null) {
     if (!messages || messages.length === 0) return;
 
-    const assistantName = page.data.agent?.name || "Assistant";
     const userNameText = userName || "User";
 
     const chatText = messages
       .map(
         (message) =>
-          `${message.role === "assistant" ? assistantName : userNameText}\n${formatMessageContent(message.parts)}`
+          `${message.role === "assistant" ? assistantName(message) : userNameText}\n${formatMessageContent(message.parts)}`
       )
       .join("\n\n");
 
@@ -63,16 +79,18 @@
   function exportChatAsJson(messages: DBMessage[], userName?: string | null, userId?: string) {
     if (!messages || messages.length === 0) return;
 
-    const assistantName = page.data.agent?.name || "Assistant";
     const userNameText = userName || "User";
 
     const chatJson = messages.map((message) => ({
       role: message.role,
       content: formatMessageContent(message.parts),
-      name: message.role === "assistant" ? assistantName : userNameText,
+      name: message.role === "assistant" ? assistantName(message) : userNameText,
       id: message.id,
       parentId: message.parentId,
-      senderId: message.role === "user" ? userId : page.data.agent?.id
+      senderId:
+        message.role === "user"
+          ? userId
+          : (getMessageSpeaker(message)?.agentId ?? page.data.agent?.id)
     }));
 
     const blob = new Blob([JSON.stringify(chatJson, null, 2)], { type: "application/json" });
@@ -122,6 +140,14 @@
 
 <Show when="signed-in">
   {#if !$conversationStore?.isImporting}
+    {#if group && $conversationStore}
+      <GroupChatSettings
+        conversationId={$conversationStore.id}
+        participants={group.participants}
+        discussionMode={group.discussionMode}
+        maxAutoTurns={group.maxAutoTurns}
+      />
+    {/if}
     {#key page.data.conversation.id}
       <Chat
         apiKeys={page.data.keys}
@@ -129,6 +155,7 @@
         initialMessages={messages}
         {selectedModelId}
         agent={page.data?.agent}
+        {group}
       />
     {/key}
     <div class="export-chat">

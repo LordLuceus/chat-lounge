@@ -41,9 +41,11 @@
     } | null;
     showUserAvatar?: boolean;
     modelName?: string;
+    /** The agent that wrote the message, in a multi-agent conversation. */
+    speakerName?: string;
   }
 
-  const { message, user = null, showUserAvatar = true, modelName }: Props = $props();
+  const { message, user = null, showUserAvatar = true, modelName, speakerName }: Props = $props();
 
   // Store for presigned URLs (for messages loaded from DB with R2 keys)
   let imageUrls = $state<Record<string, string>>({});
@@ -142,7 +144,7 @@
   });
 </script>
 
-<section aria-label="{message.role} message">
+<section aria-label={speakerName ? `Message from ${speakerName}` : `${message.role} message`}>
   <div
     class="{message.role}-message"
     use:copyCodeBlocks={{ content: formatMessageContent(message.parts || []) }}
@@ -154,6 +156,10 @@
       </Avatar.Root>
     {:else if message.role === "assistant"}
       <BotMessageSquare />
+    {/if}
+
+    {#if speakerName}
+      <strong class="speaker-name">{speakerName}</strong>
     {/if}
 
     {#if "parts" in message && message.parts && message.parts.length > 0}
@@ -351,6 +357,10 @@
     background-color: blue;
     padding: 0.5rem;
     border-radius: 0.5rem;
+  }
+
+  .speaker-name {
+    margin: 0 0.5rem;
   }
 
   .model-indicator {

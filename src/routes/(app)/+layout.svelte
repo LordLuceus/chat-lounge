@@ -130,6 +130,7 @@
     </a>
     <nav class="flex">
       <a href="/">Home</a>
+      <a href="/conversations/group">New group chat</a>
       {#if conversationsQuery.isSuccess && conversationsQuery.data.pages[0].meta.total > 0}
         <NavList query={conversationsQuery} itemType="Conversations">
           {#snippet link({ item })}

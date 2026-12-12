@@ -1,5 +1,11 @@
 # ChatLounge Changelog
 
+## 12 Dec 2026
+
+- **New**: group conversations. You can now put several of your agents in one conversation, where they see each other's replies and respond to one another as well as to you. Choose "New group chat" in the navigation, pick between two and six agents (your own, or public ones) and the order they speak in, and start talking. Each reply is labelled with the agent that wrote it, and copying, exporting and sharing the conversation keep those names.
+- **Two ways to take turns**: in a _round table_, every agent replies to each message you send, in order, or only the ones you address with @name (@all addresses everyone). In an _autonomous discussion_, the agents carry on between themselves after your message: the app picks who speaks next, and hands the conversation back to you when the discussion winds down or after a number of replies you set. In either mode there is a button for each agent to let it speak again, "Continue discussion" keeps an autonomous discussion going without a new message from you, and "Stop generating" ends the round. You can change the agents, their order and the mode at any time under "Group settings" in the conversation.
+- **Each agent can use its own model**: an agent with a preferred model answers with it, as long as you have an API key for that provider, so a Claude agent and a Gemini agent can talk to each other. Agents without one use the model selected in the conversation. An autonomous discussion makes a small extra request between replies to choose the next speaker, and every reply is a request to its agent's model, so long discussions use more of your API credit than a normal chat.
+
 ## 8 Dec 2026
 
 - **New**: you can now connect your own tools to the AI with MCP (Model Context Protocol) servers. Under Settings, in the new "Tool Servers (MCP)" section, add the address of a remote MCP server, for example one for your issue tracker, your notes or a database. Its tools are then available in every conversation with a model that supports tools, alongside web search and the other built-in tools, and each call shows in the reply with its input and result. "Test connection" shows whether a server can be reached and which tools it offers, and each server has a switch to turn it off without removing it.

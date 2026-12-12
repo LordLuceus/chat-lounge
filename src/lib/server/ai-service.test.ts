@@ -640,19 +640,64 @@ describe("AIService.run in a group conversation", () => {
     expect(mocks.addConversationMessage).not.toHaveBeenCalled();
   });
 
-  it("asks a model who speaks next", async () => {
-    mocks.generateText.mockResolvedValueOnce({ text: "Alan" });
-    const answer = await new AIService("openai" as never, "key").chooseNextSpeaker(
-      group.participants,
-      [{ speaker: "Alice (user)", content: "Thoughts?" }],
-      "gpt-mini",
-      "alice",
-      { lastSpeaker: "Ada" }
-    );
-    expect(answer).toBe("Alan");
-    const prompt = mocks.generateText.mock.calls.at(-1)![0].messages[0].content;
-    expect(prompt).toContain("a user (Alice)");
-    expect(prompt).toContain("Ada has just spoken and can't be picked.");
+  describe("choosing the next speaker", () => {
+    const transcript = [{ speaker: "Alice (user)", content: "Thoughts?" }];
+    const choose = (options: { required?: boolean; lastSpeaker?: string }) =>
+      new AIService("openai" as never, "key").chooseNextSpeaker(
+        group.participants,
+        transcript,
+        "gpt-mini",
+        "alice",
+        options
+      );
+
+    it("asks for a structured answer limited to the agents who may speak, or the user", async () => {
+      mocks.generateText.mockResolvedValueOnce({
+        output: { next: "Alan", reason: "He was asked directly." }
+      });
+
+      expect(await choose({ lastSpeaker: "Ada" })).toEqual({
+        next: "Alan",
+        reason: "He was asked directly.",
+        structured: true
+      });
+
+      expect(mocks.generateText).toHaveBeenCalledOnce();
+      const call = mocks.generateText.mock.calls[0][0];
+      const prompt = call.messages[0].content;
+      expect(prompt).toContain("a user (Alice)");
+      expect(prompt).toContain("Ada has just spoken and can't be picked.");
+      expect(prompt).toContain("give your reason in one short sentence");
+
+      // The provider is handed a schema: Ada has just spoken, so it's Alan or the user.
+      const { schema } = await call.output.responseFormat;
+      expect(schema.properties.next.enum).toEqual(["Alan", "USER"]);
+      expect(schema.required).toEqual(["next", "reason"]);
+    });
+
+    it("doesn't offer the user when somebody has to speak", async () => {
+      mocks.generateText.mockResolvedValueOnce({ output: { next: "Ada", reason: "First." } });
+      await choose({ required: true });
+      const { schema } = await mocks.generateText.mock.calls[0][0].output.responseFormat;
+      expect(schema.properties.next.enum).toEqual(["Ada", "Alan"]);
+    });
+
+    it("asks again for plain text when the model can't give a structured answer", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      mocks.generateText
+        .mockRejectedValueOnce(new Error("response_format is not supported"))
+        .mockResolvedValueOnce({ text: "Alan" });
+
+      expect(await choose({})).toEqual({ next: "Alan", structured: false });
+
+      const fallback = mocks.generateText.mock.calls[1][0];
+      expect(fallback.output).toBeUndefined();
+      expect(fallback.messages[0].content).toContain(
+        "Reply with only the exact name of one participant, or USER."
+      );
+      expect(warn).toHaveBeenCalledOnce();
+      warn.mockRestore();
+    });
   });
 });
 

@@ -4,6 +4,7 @@ import {
   getMessageSpeaker,
   nextInRotation,
   parseNextSpeaker,
+  tidyModeratorReason,
   type NextSpeakerResult
 } from "$lib/helpers";
 import AIService from "$lib/server/ai-service";
@@ -19,8 +20,9 @@ import { error, json, type RequestHandler } from "@sveltejs/kit";
  * Chooses which agent speaks next in a group conversation, for the autonomous
  * discussion mode. A small "moderator" model reads the recent conversation and
  * names a participant, or hands the conversation back to the user
- * (`agentId: null`, reason `handed_back`): the utility model of the provider
- * of the conversation's model, whatever models the agents themselves use.
+ * (`agentId: null`, reason `handed_back`), with a one-sentence reason where it
+ * can give a structured answer: the utility model of the provider of the
+ * conversation's model, whatever models the agents themselves use.
  *
  * Only that explicit answer ends a discussion. When the moderator can't be
  * asked (no model or key), fails, gives no usable answer or names the agent
@@ -66,21 +68,20 @@ export const POST = (async ({ locals, params, request }) => {
       const moderatorModel = await getUtilityModelId(apiKey.provider, model.id);
       result.moderatorModel = moderatorModel;
 
-      const answer = parseNextSpeaker(
-        await new AIService(apiKey.provider as AIProvider, apiKey.key).chooseNextSpeaker(
-          participants,
-          transcript,
-          moderatorModel,
-          userName,
-          { required, lastSpeaker: lastSpeaker?.name }
-        ),
-        participants
-      );
+      const { next, reason } = await new AIService(
+        apiKey.provider as AIProvider,
+        apiKey.key
+      ).chooseNextSpeaker(participants, transcript, moderatorModel, userName, {
+        required,
+        lastSpeaker: lastSpeaker?.name
+      });
+      const answer = parseNextSpeaker(next, participants);
+      const moderatorReason = tidyModeratorReason(reason);
 
       if (answer.kind === "agent" && answer.agent.id !== lastSpeaker?.id) {
-        result = { agentId: answer.agent.id, reason: "chosen", moderatorModel };
+        result = { agentId: answer.agent.id, reason: "chosen", moderatorModel, moderatorReason };
       } else if (answer.kind === "user" && !required) {
-        result = { agentId: null, reason: "handed_back", moderatorModel };
+        result = { agentId: null, reason: "handed_back", moderatorModel, moderatorReason };
       }
     }
   } catch (err) {

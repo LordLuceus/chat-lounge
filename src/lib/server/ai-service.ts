@@ -13,6 +13,7 @@ import {
   formatAttachedFileForModel,
   formatMessageContent,
   getAttachedFile,
+  nextSpeakerOptions,
   type GroupParticipant,
   type TranscriptEntry
 } from "$lib/helpers";
@@ -56,6 +57,7 @@ import type { Agent, Model } from "@prisma/client";
 import {
   convertToModelMessages,
   generateText,
+  Output,
   stepCountIs,
   streamText,
   type ToolSet,
@@ -67,6 +69,7 @@ import {
 import type { ChatMessage } from "gpt-tokenizer/GptEncoding";
 import { isWithinTokenLimit } from "gpt-tokenizer/model/gpt-4";
 import { v4 as uuidv4 } from "uuid";
+import { z } from "zod";
 
 /**
  * Text files the user attached are data parts holding the file's content,
@@ -605,8 +608,12 @@ class AIService {
   }
 
   /**
-   * Asks a small model who should speak next in a group conversation. The
-   * answer is free text; `parseNextSpeaker` reads it.
+   * Asks a small model who should speak next in a group conversation. It is
+   * asked for a structured answer: one of the names it may pick (or USER)
+   * and a one-sentence reason, so the choice is constrained by the provider
+   * rather than read out of prose. Models and providers that can't do that
+   * are asked again for plain text, which `parseNextSpeaker` reads; `next`
+   * is then whatever the model wrote.
    */
   public async chooseNextSpeaker(
     participants: GroupParticipant[],
@@ -614,13 +621,16 @@ class AIService {
     modelId: string,
     userName: string,
     options: { required?: boolean; lastSpeaker?: string } = {}
-  ): Promise<string> {
-    const { text } = await generateText({
+  ): Promise<{ next: string; reason?: string; structured: boolean }> {
+    const ask = (structured: boolean) => ({
       model: this.client(modelId),
       messages: [
         {
-          role: "user",
-          content: buildNextSpeakerPrompt(participants, transcript, displayName(userName), options)
+          role: "user" as const,
+          content: buildNextSpeakerPrompt(participants, transcript, displayName(userName), {
+            ...options,
+            structured
+          })
         }
       ],
       providerOptions: {
@@ -628,7 +638,32 @@ class AIService {
       }
     });
 
-    return text;
+    const choices = nextSpeakerOptions(participants, options);
+    if (choices.length > 0) {
+      try {
+        const { output } = await generateText({
+          ...ask(true),
+          output: Output.object({
+            name: "next_speaker",
+            schema: z.object({
+              next: z.enum(choices as [string, ...string[]]).describe("Who speaks next"),
+              reason: z
+                .string()
+                .describe("One short sentence, addressed to the user, on why this choice")
+            })
+          })
+        });
+        return { next: output.next, reason: output.reason, structured: true };
+      } catch (error) {
+        console.warn(
+          `Structured next-speaker choice failed with ${modelId}; asking for plain text:`,
+          error
+        );
+      }
+    }
+
+    const { text } = await generateText(ask(false));
+    return { next: text, structured: false };
   }
 
   private async prepareSystemPrompt(

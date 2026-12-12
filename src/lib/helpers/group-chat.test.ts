@@ -11,8 +11,10 @@ import {
   groupConversationName,
   isEmptyAssistantMessage,
   nextInRotation,
+  nextSpeakerOptions,
   parseNextSpeaker,
-  speakerMetadata
+  speakerMetadata,
+  tidyModeratorReason
 } from "./group-chat";
 
 const ada = { id: "a1", name: "Ada Lovelace", description: "Mathematician" };
@@ -189,6 +191,29 @@ describe("choosing the next speaker", () => {
     const required = buildNextSpeakerPrompt(group, [], "Tess", { required: true });
     expect(required).not.toContain("USER");
     expect(required).toContain("(nothing has been said yet)");
+  });
+
+  it("lists the answers a structured choice may give", () => {
+    expect(nextSpeakerOptions(group)).toEqual(["Ada Lovelace", "Alan", "USER"]);
+    expect(nextSpeakerOptions(group, { lastSpeaker: "Alan" })).toEqual(["Ada Lovelace", "USER"]);
+    expect(nextSpeakerOptions(group, { required: true, lastSpeaker: "Alan" })).toEqual([
+      "Ada Lovelace"
+    ]);
+    // Agents that share a name are one option.
+    expect(nextSpeakerOptions([alan, { id: "a9", name: "Alan" }], { required: true })).toEqual([
+      "Alan"
+    ]);
+
+    const structured = buildNextSpeakerPrompt(group, [], "Tess", { structured: true });
+    expect(structured).toContain("Name the next speaker (or USER) and give your reason");
+    expect(structured).not.toContain("No other text");
+  });
+
+  it("tidies the moderator's reason for display", () => {
+    expect(tidyModeratorReason("  Alan was\n asked. ")).toBe("Alan was asked.");
+    expect(tidyModeratorReason("x".repeat(300))).toHaveLength(240);
+    expect(tidyModeratorReason("   ")).toBeUndefined();
+    expect(tidyModeratorReason(undefined)).toBeUndefined();
   });
 
   it("reads the moderator's answer", () => {

@@ -34,7 +34,7 @@ describe("Chat in a group conversation", () => {
   /** One hand-driven stream per /api/chat request, in the order they were made. */
   let turns: Array<{ body: Record<string, unknown>; stream: Stream }>;
   /** What the moderator answers, in order: an agent, or null to hand back to the user. */
-  let nextSpeakers: Array<string | null | { agentId: string; reason: "rotation" }>;
+  let nextSpeakers: Array<string | null | Record<string, unknown>>;
   let nextSpeakerRequests: Array<Record<string, unknown>>;
 
   beforeEach(() => {
@@ -279,6 +279,40 @@ describe("Chat in a group conversation", () => {
           "The discussion ended after 2 replies: the moderator model (gpt-mini) judged it's your turn."
         )
       ).toHaveAttribute("role", "status");
+    });
+
+    it("shows the moderator's reasons for its choices", async () => {
+      nextSpeakers = [
+        {
+          agentId: "a2",
+          reason: "chosen",
+          moderatorModel: "gpt-mini",
+          moderatorReason: "Alan was asked directly."
+        },
+        {
+          agentId: null,
+          reason: "handed_back",
+          moderatorModel: "gpt-mini",
+          moderatorReason: "They are waiting for your decision."
+        }
+      ];
+      renderGroup("autonomous");
+
+      await send("Alan, what now?");
+      await waitFor(() => expect(turns).toHaveLength(1));
+      expect(
+        screen.getByText(
+          "Alan is replying… Chosen by the moderator model (gpt-mini). Its reason: “Alan was asked directly.”"
+        )
+      ).toBeInTheDocument();
+
+      await reply(0, "Your call.");
+      await idle();
+      expect(
+        screen.getByText(
+          "The discussion ended after 1 reply: the moderator model (gpt-mini) judged it's your turn. Its reason: “They are waiting for your decision.”"
+        )
+      ).toBeInTheDocument();
     });
 
     it("says when a speaker went in speaking order and when the discussion can't go on", async () => {

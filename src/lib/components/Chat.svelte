@@ -379,8 +379,9 @@
             outcome = "The discussion stopped: the next speaker couldn't be chosen.";
             break;
           }
+          const because = choice.moderatorReason ? ` Its reason: “${choice.moderatorReason}”` : "";
           if (choice.reason === "handed_back") {
-            outcome = `The discussion ended after ${turns} ${turns === 1 ? "reply" : "replies"}: ${moderatorName(choice)} judged it's your turn.`;
+            outcome = `The discussion ended after ${turns} ${turns === 1 ? "reply" : "replies"}: ${moderatorName(choice)} judged it's your turn.${because}`;
             break;
           }
           speaker = participants.find((agent) => agent.id === choice.agentId);
@@ -388,6 +389,8 @@
             note = choice.moderatorModel
               ? ` Next in speaking order: ${moderatorName(choice)} gave no clear answer.`
               : " Next in speaking order: no model was available to choose.";
+          } else if (because) {
+            note = ` Chosen by ${moderatorName(choice)}.${because}`;
           }
         }
         if (!speaker) break;

@@ -234,7 +234,11 @@ export function buildNextSpeakerPrompt(
   participants: GroupParticipant[],
   transcript: TranscriptEntry[],
   userName: string,
-  { required = false, lastSpeaker }: { required?: boolean; lastSpeaker?: string } = {}
+  {
+    required = false,
+    lastSpeaker,
+    structured = false
+  }: { required?: boolean; lastSpeaker?: string; structured?: boolean } = {}
 ): string {
   const roster = participants
     .map((agent) =>
@@ -259,8 +263,33 @@ export function buildNextSpeakerPrompt(
     `Participants:\n${roster}`,
     `Recent conversation:\n\n${history}`,
     `Rules:\n${rules.map((rule) => `- ${rule}`).join("\n")}`,
-    `Reply with only the exact name of one participant${required ? "" : `, or ${NEXT_SPEAKER_USER}`}. No other text.`
+    // With structured output the schema carries the format of the answer.
+    structured
+      ? `Name the next speaker${required ? "" : ` (or ${NEXT_SPEAKER_USER})`} and give your reason in one short sentence.`
+      : `Reply with only the exact name of one participant${required ? "" : `, or ${NEXT_SPEAKER_USER}`}. No other text.`
   ].join("\n\n");
+}
+
+/**
+ * The answers the moderator may give: each participant's name, except the
+ * agent who has just spoken, and USER unless somebody has to speak.
+ */
+export function nextSpeakerOptions(
+  participants: GroupParticipant[],
+  { required = false, lastSpeaker }: { required?: boolean; lastSpeaker?: string } = {}
+): string[] {
+  const names = participants
+    .map((agent) => agent.name.trim())
+    .filter((name) => name && name !== lastSpeaker?.trim());
+  return [...new Set(required ? names : [...names, NEXT_SPEAKER_USER])];
+}
+
+/** The moderator's reason as one line of modest length, for showing in the chat. */
+export function tidyModeratorReason(reason: unknown): string | undefined {
+  if (typeof reason !== "string") return undefined;
+  const line = reason.replace(/\s+/g, " ").trim();
+  if (!line) return undefined;
+  return line.length > 240 ? `${line.slice(0, 239)}…` : line;
 }
 
 export type NextSpeakerAnswer<T extends GroupParticipant> =
@@ -307,6 +336,8 @@ export interface NextSpeakerResult {
   reason: NextSpeakerReason;
   /** The model that was asked, when one was. */
   moderatorModel?: string;
+  /** The moderator's own one-sentence reason, when it gave one. */
+  moderatorReason?: string;
 }
 
 /** A default name for a new group conversation, until it gets a generated title. */

@@ -156,9 +156,18 @@ describe("POST /api/conversations/[id]/next-speaker", () => {
         { role: "assistant", text: "I doubt it.", agent: ada }
       ])
     );
-    mocks.chooseNextSpeaker.mockResolvedValue("Alan");
+    mocks.chooseNextSpeaker.mockResolvedValue({
+      next: "Alan",
+      reason: "  Alan hasn't\n spoken yet. ",
+      structured: true
+    });
 
-    expect(await ask()).toEqual({ agentId: "a2", reason: "chosen", moderatorModel: "gpt-mini" });
+    expect(await ask()).toEqual({
+      agentId: "a2",
+      reason: "chosen",
+      moderatorModel: "gpt-mini",
+      moderatorReason: "Alan hasn't spoken yet."
+    });
     // The moderator is the utility model of the conversation's model's provider.
     expect(mocks.getApiKey).toHaveBeenCalledWith("user_1", "openai");
     expect(mocks.getUtilityModelId).toHaveBeenCalledWith("openai", "gpt-x");
@@ -176,11 +185,16 @@ describe("POST /api/conversations/[id]/next-speaker", () => {
 
   it("ends the discussion only when the model explicitly hands back to the user", async () => {
     mocks.getConversation.mockResolvedValue(afterAda());
-    mocks.chooseNextSpeaker.mockResolvedValue("USER");
+    mocks.chooseNextSpeaker.mockResolvedValue({
+      next: "USER",
+      reason: "They are waiting for your decision.",
+      structured: true
+    });
     expect(await ask()).toEqual({
       agentId: null,
       reason: "handed_back",
-      moderatorModel: "gpt-mini"
+      moderatorModel: "gpt-mini",
+      moderatorReason: "They are waiting for your decision."
     });
 
     // Somebody has to answer a new message from the user.
@@ -194,7 +208,8 @@ describe("POST /api/conversations/[id]/next-speaker", () => {
   it("carries on in speaking order when the answer is unclear or names the last speaker", async () => {
     mocks.getConversation.mockResolvedValue(afterAda());
     for (const answer of ["Ada", "Ada or Alan?", "I think someone should respond.", ""]) {
-      mocks.chooseNextSpeaker.mockResolvedValue(answer);
+      // Plain-text answers, as from a model without structured output.
+      mocks.chooseNextSpeaker.mockResolvedValue({ next: answer, structured: false });
       expect(await ask()).toEqual({
         agentId: "a2",
         reason: "rotation",
@@ -205,7 +220,7 @@ describe("POST /api/conversations/[id]/next-speaker", () => {
 
   it("includes the message the user is about to send, after which anyone may speak", async () => {
     mocks.getConversation.mockResolvedValue(afterAda());
-    mocks.chooseNextSpeaker.mockResolvedValue("Ada");
+    mocks.chooseNextSpeaker.mockResolvedValue({ next: "Ada", structured: false });
 
     expect(await ask({ required: true, newMessage: "Ada, say more" })).toMatchObject({
       agentId: "a1",

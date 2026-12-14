@@ -1,5 +1,10 @@
 # ChatLounge Changelog
 
+## 14 Dec 2026
+
+- **New**: agents can have a preferred voice. When creating or editing an agent, if you have an ElevenLabs API key, you can now choose a voice next to its preferred model. That agent's replies are then read aloud in its voice, both with the Speak button and after a voice message, instead of the voice selected in the chat. It carries over to group conversations, where each reply is read in the voice of the agent that wrote it, so the agents sound different from one another. Agents without a preferred voice use the voice selected in the chat, and so does an agent whose voice isn't in your own ElevenLabs voices, such as a public agent made by someone else. The chat says under the voice picker which agents speak in their own voice.
+- **Fixed**: clearing an agent's preferred model when editing it is now saved.
+
 ## 13 Dec 2026
 
 - **Fixed**: "Continue conversation" on a shared group conversation now opens a group conversation with the same agents, the same way of taking turns and every reply still under its agent's name, instead of a normal conversation with no agent. Agents that are private to someone else are left out; if fewer than two remain, the conversation can't be continued as a group and the page says so.

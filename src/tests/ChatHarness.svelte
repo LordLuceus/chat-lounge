@@ -8,7 +8,8 @@
   interface Props {
     initialMessages?: DBMessage[];
     selectedModelId?: string;
-    agent?: { id: string; name: string };
+    agent?: { id: string; name: string; preferredVoiceId?: string | null };
+    apiKeys?: Record<string, boolean>;
     group?: {
       participants: GroupParticipant[];
       discussionMode: DiscussionMode;
@@ -16,7 +17,13 @@
     };
   }
 
-  const { initialMessages, selectedModelId = "model-1", agent, group }: Props = $props();
+  const {
+    initialMessages,
+    selectedModelId = "model-1",
+    agent,
+    apiKeys = {},
+    group
+  }: Props = $props();
 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const modelGroups = [
@@ -38,5 +45,5 @@
 </script>
 
 <QueryClientProvider {client}>
-  <Chat apiKeys={{}} {modelGroups} {initialMessages} {selectedModelId} {agent} {group} />
+  <Chat {apiKeys} {modelGroups} {initialMessages} {selectedModelId} {agent} {group} />
 </QueryClientProvider>

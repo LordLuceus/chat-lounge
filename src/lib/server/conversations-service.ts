@@ -203,7 +203,9 @@ export async function getConversation(userId: string, conversationId: string) {
       model: true,
       conversationAgents: {
         orderBy: { position: "asc" },
-        include: { agent: { select: { id: true, name: true, description: true } } }
+        include: {
+          agent: { select: { id: true, name: true, description: true, preferredVoiceId: true } }
+        }
       }
     }
   });
@@ -225,7 +227,12 @@ export async function getConversation(userId: string, conversationId: string) {
     messageMap: createMessageMap(messagesWithChildIds),
     participants: conversationAgents
       .filter(({ agent }) => !!agent)
-      .map(({ agent }) => ({ id: agent.id, name: agent.name, description: agent.description }))
+      .map(({ agent }) => ({
+        id: agent.id,
+        name: agent.name,
+        description: agent.description,
+        preferredVoiceId: agent.preferredVoiceId
+      }))
   } as ConversationWithMessageMap;
 }
 

@@ -14,7 +14,9 @@ export const agentSchema = z.object({
       label: z.string()
     })
     .optional()
-    .nullable()
+    .nullable(),
+  // An ElevenLabs voice ID
+  preferredVoiceId: z.string().max(100).optional().nullable()
 });
 
 export type AgentSchema = typeof agentSchema;

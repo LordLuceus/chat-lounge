@@ -24,9 +24,18 @@
     onEdit: (id: string, parts: UIMessagePart<UIDataTypes, UITools>[], regenerate: boolean) => void;
     isLoading: boolean | undefined;
     isLastMessage: boolean | undefined;
+    /** The voice this message is read aloud with, when it isn't the selected one. */
+    voice?: string;
   }
 
-  const { message, siblings = [], onEdit, isLoading, isLastMessage }: Props = $props();
+  const {
+    message,
+    siblings = [],
+    onEdit,
+    isLoading,
+    isLastMessage,
+    voice = undefined
+  }: Props = $props();
 
   let rewindDialogOpen = $state(false);
 
@@ -100,7 +109,7 @@
         <EditMessage id={message.id} parts={message.parts} onSubmit={onEdit} />
       {/if}
       {#if page.data.keys.elevenlabs && message.role === "assistant"}
-        <Tts text={formatMessageContent(message.parts)} />
+        <Tts text={formatMessageContent(message.parts)} {voice} />
       {/if}
       <Button onclick={copyToClipboard}>Copy</Button>
       {#if siblings.length > 1}

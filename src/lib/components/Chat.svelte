@@ -18,6 +18,7 @@
     getMessageSpeaker,
     isEmptyAssistantMessage,
     MAX_TEXT_ATTACHMENT_BYTES,
+    resolveVoiceId,
     sanitizeFilename,
     speakerMetadata,
     TEXT_FILE_ACCEPT,
@@ -72,7 +73,7 @@
   }
 
   interface Props {
-    agent?: { id: string; name: string } | undefined;
+    agent?: { id: string; name: string; preferredVoiceId?: string | null } | undefined;
     apiKeys: ApiKeyMap | undefined;
     modelGroups: ProviderGroup[] | undefined;
     selectedModelId?: string | undefined;
@@ -222,7 +223,7 @@
       if (voiceMessage) {
         ttsProps.set({
           text: formatMessageContent(message.parts),
-          voice: $selectedVoice?.value,
+          voice: voiceFor(message),
           signal,
           modelId: $selectedTtsModel?.value || ModelID.ElevenTurboV2
         });
@@ -283,6 +284,24 @@
     const speaker = getMessageSpeaker(last);
     return participants.find((agent) => agent.id === speaker?.agentId);
   });
+
+  // Reading aloud: an agent's replies use its preferred voice when the user
+  // has that voice, and the selected voice otherwise. In a group conversation
+  // that is decided per reply, by the agent that wrote it.
+  function voiceFor(message: { metadata?: unknown }) {
+    const speaker = isGroup
+      ? participants.find((participant) => participant.id === getMessageSpeaker(message)?.agentId)
+      : agent;
+    return resolveVoiceId(speaker?.preferredVoiceId, $voices, $selectedVoice?.value);
+  }
+
+  /** The agents that speak in a voice of their own, for the note under the voice picker. */
+  const agentVoices = $derived(
+    (isGroup ? participants : agent ? [agent] : []).flatMap((speaker) => {
+      const voice = $voices?.find((voice) => voice.voice_id === speaker.preferredVoiceId);
+      return voice ? [{ id: speaker.id, agent: speaker.name, voice: voice.name }] : [];
+    })
+  );
 
   function requestBody(extra: Record<string, unknown> = {}) {
     return {
@@ -1056,6 +1075,20 @@
 
 {#if apiKeys?.elevenlabs && $voices}
   <TtsSettings />
+  {#if agentVoices.length > 0}
+    <p class="text-sm text-muted-foreground">
+      {#if isGroup}
+        Read aloud in their own voices:
+        {agentVoices.map(({ agent, voice }) => `${agent} (${voice})`).join(", ")}.
+        {#if agentVoices.length < participants.length}
+          The other agents use the voice selected above.
+        {/if}
+      {:else}
+        {agentVoices[0].agent}'s replies are read aloud in its preferred voice, {agentVoices[0]
+          .voice}, not the voice selected above.
+      {/if}
+    </p>
+  {/if}
 {/if}
 
 <section>
@@ -1082,6 +1115,7 @@
         onEdit={handleEdit}
         isLoading={busy}
         isLastMessage={message.id === chat.messages.at(-1)?.id}
+        voice={voiceFor(message)}
       />
     {/each}
   </div>

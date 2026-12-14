@@ -86,7 +86,8 @@ const DEFAULTS: Record<string, Row> = {
     type: "default",
     verbosity: "default",
     greeting: null,
-    preferredModelId: null
+    preferredModelId: null,
+    preferredVoiceId: null
   },
   agentUser: { lastUsedAt: null, isOwner: false },
   apiKey: {},

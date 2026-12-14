@@ -22,6 +22,8 @@ export interface GroupParticipant {
   id: string;
   name: string;
   description?: string | null;
+  /** ElevenLabs voice ID the agent's replies are read aloud with. */
+  preferredVoiceId?: string | null;
 }
 
 /** Who wrote an assistant message; kept in the message's metadata. */

@@ -14,6 +14,7 @@
   import { Input } from "$lib/components/ui/input";
   import * as RadioGroup from "$lib/components/ui/radio-group";
   import { Textarea } from "$lib/components/ui/textarea";
+  import { voices } from "$lib/stores";
   import { AgentType, AgentVerbosity, ReasoningType } from "$lib/types/db";
   import ChevronDown from "@lucide/svelte/icons/chevron-down";
   import X from "@lucide/svelte/icons/x";
@@ -131,6 +132,22 @@
   function clearModel() {
     $formData.preferredModel = null;
   }
+
+  // The user's ElevenLabs voices (loaded by the app layout when they have a
+  // key). A voice the agent already prefers that isn't among them, as on an
+  // agent copied from someone else, stays selectable so saving doesn't drop it.
+  const voiceOptions = $derived(
+    ($voices ?? []).map((voice) => ({
+      value: voice.voice_id,
+      label: `${voice.name} (${voice.category})`
+    }))
+  );
+  const unknownVoiceId = $derived(
+    $formData.preferredVoiceId &&
+      !voiceOptions.some((voice) => voice.value === $formData.preferredVoiceId)
+      ? $formData.preferredVoiceId
+      : null
+  );
 
   function formatProviderName(provider: AIProvider): string {
     return provider.charAt(0).toUpperCase() + provider.slice(1);
@@ -408,6 +425,34 @@
     </Form.Description>
     <Form.FieldErrors />
   </Form.Fieldset>
+  {#if voiceOptions.length > 0}
+    <Form.Field {form} name="preferredVoiceId">
+      <Form.Control>
+        {#snippet children({ props })}
+          <Form.Label>Preferred Voice</Form.Label>
+          <select
+            {...props}
+            bind:value={$formData.preferredVoiceId}
+            class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+          >
+            <option value={null}>No preferred voice</option>
+            {#if unknownVoiceId}
+              <option value={unknownVoiceId}>Current voice (not in your voices)</option>
+            {/if}
+            {#each voiceOptions as voice (voice.value)}
+              <option value={voice.value}>{voice.label}</option>
+            {/each}
+          </select>
+        {/snippet}
+      </Form.Control>
+      <Form.Description>
+        Choose a voice for reading this agent's replies aloud, in its own chats and in group
+        conversations. Without one, or for people who don't have this voice, the voice selected in
+        the chat is used.
+      </Form.Description>
+      <Form.FieldErrors />
+    </Form.Field>
+  {/if}
 
   <Form.Button>Save</Form.Button>
 </form>

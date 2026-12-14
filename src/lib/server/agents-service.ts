@@ -13,6 +13,8 @@ export interface AgentCreateOptions {
   verbosity?: AgentVerbosity | null;
   greeting?: string | null;
   preferredModelId?: string | null;
+  /** ElevenLabs voice ID the agent's replies are read aloud with. */
+  preferredVoiceId?: string | null;
 }
 
 export type AgentWithUsage = Agent & {
@@ -117,6 +119,7 @@ export async function getAgent(userId: string, agentId: string) {
       verbosity: true,
       greeting: true,
       preferredModelId: true,
+      preferredVoiceId: true,
       preferredModel: {
         select: {
           id: true,
@@ -156,7 +159,8 @@ export async function createAgent({
   type,
   verbosity,
   greeting,
-  preferredModelId
+  preferredModelId,
+  preferredVoiceId
 }: AgentCreateOptions) {
   const result = await prisma.agent.create({
     data: {
@@ -168,7 +172,8 @@ export async function createAgent({
       type,
       verbosity,
       greeting,
-      preferredModelId
+      preferredModelId,
+      preferredVoiceId
     }
   });
 
@@ -311,7 +316,8 @@ export async function forkAgent(userId: string, sourceAgentId: string, newName?:
       type: sourceAgent.type,
       verbosity: sourceAgent.verbosity,
       greeting: sourceAgent.greeting,
-      preferredModelId: sourceAgent.preferredModelId
+      preferredModelId: sourceAgent.preferredModelId,
+      preferredVoiceId: sourceAgent.preferredVoiceId
     }
   });
 

@@ -53,7 +53,8 @@ export const actions: Actions = {
 
     const { preferredModel, ...data } = form.data;
 
-    const updateRequest = { ...data, preferredModelId: preferredModel?.value };
+    // Null, not undefined, so that clearing the preferred model is saved.
+    const updateRequest = { ...data, preferredModelId: preferredModel?.value ?? null };
 
     await updateAgent(form.id, updateRequest as AgentCreateOptions);
     return message(form, "Agent updated successfully");

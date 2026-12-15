@@ -88,7 +88,7 @@ const DEFAULTS: Record<string, Row> = {
     greeting: null,
     preferredModelId: null
   },
-  agentUser: { lastUsedAt: null, isOwner: false },
+  agentUser: { lastUsedAt: null, isOwner: false, preferredVoiceId: null },
   apiKey: {},
   mcpServer: { transport: "http", encryptedHeaders: null, enabled: true }
 };

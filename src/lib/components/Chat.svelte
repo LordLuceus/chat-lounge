@@ -5,6 +5,7 @@
   import Message from "$lib/components/Message.svelte";
   import ModelSelector from "$lib/components/ModelSelector.svelte";
   import Recorder from "$lib/components/Recorder.svelte";
+  import AgentVoiceSettings from "$lib/components/AgentVoiceSettings.svelte";
   import TtsSettings from "$lib/components/TtsSettings.svelte";
   import { Button } from "$lib/components/ui/button";
   import { Textarea } from "$lib/components/ui/textarea";
@@ -18,6 +19,7 @@
     getMessageSpeaker,
     isEmptyAssistantMessage,
     MAX_TEXT_ATTACHMENT_BYTES,
+    resolveVoiceId,
     sanitizeFilename,
     speakerMetadata,
     TEXT_FILE_ACCEPT,
@@ -72,7 +74,7 @@
   }
 
   interface Props {
-    agent?: { id: string; name: string } | undefined;
+    agent?: { id: string; name: string; preferredVoiceId?: string | null } | undefined;
     apiKeys: ApiKeyMap | undefined;
     modelGroups: ProviderGroup[] | undefined;
     selectedModelId?: string | undefined;
@@ -222,7 +224,7 @@
       if (voiceMessage) {
         ttsProps.set({
           text: formatMessageContent(message.parts),
-          voice: $selectedVoice?.value,
+          voice: voiceFor(message),
           signal,
           modelId: $selectedTtsModel?.value || ModelID.ElevenTurboV2
         });
@@ -283,6 +285,34 @@
     const speaker = getMessageSpeaker(last);
     return participants.find((agent) => agent.id === speaker?.agentId);
   });
+
+  // Reading aloud: the user can choose a voice for each agent, which its
+  // replies are read with instead of the selected voice. In a group
+  // conversation that is decided per reply, by the agent that wrote it.
+  // Choices made here apply at once, ahead of the data they are saved to.
+  let chosenVoices: Record<string, string | null> = $state({});
+
+  const voicedAgents = $derived(
+    (isGroup ? participants : agent ? [agent] : []).map((speaker) => ({
+      id: speaker.id,
+      name: speaker.name,
+      preferredVoiceId:
+        speaker.id in chosenVoices ? chosenVoices[speaker.id] : (speaker.preferredVoiceId ?? null)
+    }))
+  );
+
+  function voiceFor(message: { metadata?: unknown }) {
+    const speaker = isGroup
+      ? voicedAgents.find((participant) => participant.id === getMessageSpeaker(message)?.agentId)
+      : voicedAgents[0];
+    return resolveVoiceId(speaker?.preferredVoiceId, $voices, $selectedVoice?.value);
+  }
+
+  function handleVoiceChange(agentId: string, voiceId: string | null) {
+    chosenVoices[agentId] = voiceId;
+    // Group conversations carry their agents' voices.
+    client.invalidateQueries({ queryKey: ["conversations"] });
+  }
 
   function requestBody(extra: Record<string, unknown> = {}) {
     return {
@@ -1056,6 +1086,9 @@
 
 {#if apiKeys?.elevenlabs && $voices}
   <TtsSettings />
+  {#if voicedAgents.length > 0}
+    <AgentVoiceSettings agents={voicedAgents} onChange={handleVoiceChange} />
+  {/if}
 {/if}
 
 <section>
@@ -1082,6 +1115,7 @@
         onEdit={handleEdit}
         isLoading={busy}
         isLastMessage={message.id === chat.messages.at(-1)?.id}
+        voice={voiceFor(message)}
       />
     {/each}
   </div>

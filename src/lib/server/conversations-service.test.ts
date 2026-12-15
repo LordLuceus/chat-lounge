@@ -614,8 +614,8 @@ describe("group conversations", () => {
     expect(created.discussionMode).toBe("autonomous");
     expect(created.maxAutoTurns).toBe(20);
     expect(created.participants).toEqual([
-      { id: agents.Alan, name: "Alan", description: "Alan!" },
-      { id: agents.Ada, name: "Ada", description: "Ada!" }
+      { id: agents.Alan, name: "Alan", description: "Alan!", preferredVoiceId: null },
+      { id: agents.Ada, name: "Ada", description: "Ada!", preferredVoiceId: null }
     ]);
     expect(naming.generateConversationName).not.toHaveBeenCalled();
   });

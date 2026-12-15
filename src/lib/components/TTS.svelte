@@ -12,9 +12,11 @@
 
   interface Props {
     text: string;
+    /** The voice to read with, when it isn't the selected one (an agent's preferred voice). */
+    voice?: string;
   }
 
-  const { text }: Props = $props();
+  const { text, voice = undefined }: Props = $props();
 
   let controller: AbortController;
   let signal: AbortSignal;
@@ -22,7 +24,12 @@
   const tts = (): void => {
     controller = new AbortController();
     signal = controller.signal;
-    ttsProps.set({ text, voice: $selectedVoice?.value, signal, modelId: $selectedTtsModel?.value });
+    ttsProps.set({
+      text,
+      voice: voice ?? $selectedVoice?.value,
+      signal,
+      modelId: $selectedTtsModel?.value
+    });
   };
 
   onDestroy(() => {

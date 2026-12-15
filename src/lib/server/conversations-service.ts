@@ -210,6 +210,12 @@ export async function getConversation(userId: string, conversationId: string) {
 
   const { conversationAgents, ...rest } = conversation;
 
+  // The voice the user has chosen for each agent in a group conversation.
+  const voices = await prisma.agentUser.findMany({
+    where: { userId, agentId: { in: conversationAgents.map(({ agentId }) => agentId) } },
+    select: { agentId: true, preferredVoiceId: true }
+  });
+
   // The agent that wrote a message travels in its metadata, which is where
   // the chat keeps it for replies that haven't been saved yet.
   const messagesWithChildIds = rest.messages.map(({ agent, ...message }) => ({
@@ -225,7 +231,13 @@ export async function getConversation(userId: string, conversationId: string) {
     messageMap: createMessageMap(messagesWithChildIds),
     participants: conversationAgents
       .filter(({ agent }) => !!agent)
-      .map(({ agent }) => ({ id: agent.id, name: agent.name, description: agent.description }))
+      .map(({ agent }) => ({
+        id: agent.id,
+        name: agent.name,
+        description: agent.description,
+        preferredVoiceId:
+          voices.find((voice) => voice.agentId === agent.id)?.preferredVoiceId ?? null
+      }))
   } as ConversationWithMessageMap;
 }
 

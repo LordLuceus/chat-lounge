@@ -9,3 +9,4 @@ export * from "./group-chat";
 export * from "./math-delimiters";
 export * from "./set-model-id";
 export * from "./tts-cleanup";
+export * from "./voice";

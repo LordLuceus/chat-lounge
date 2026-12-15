@@ -35,8 +35,7 @@ export const actions: Actions = {
       type: type as AgentType,
       verbosity: verbosity as AgentVerbosity | null,
       greeting,
-      preferredModelId: form.data.preferredModel?.value,
-      preferredVoiceId: form.data.preferredVoiceId || null
+      preferredModelId: form.data.preferredModel?.value
     });
 
     return message(form, { agentId, created: true });

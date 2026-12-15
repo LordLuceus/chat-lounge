@@ -5,6 +5,7 @@
   import Message from "$lib/components/Message.svelte";
   import ModelSelector from "$lib/components/ModelSelector.svelte";
   import Recorder from "$lib/components/Recorder.svelte";
+  import AgentVoiceSettings from "$lib/components/AgentVoiceSettings.svelte";
   import TtsSettings from "$lib/components/TtsSettings.svelte";
   import { Button } from "$lib/components/ui/button";
   import { Textarea } from "$lib/components/ui/textarea";
@@ -285,23 +286,33 @@
     return participants.find((agent) => agent.id === speaker?.agentId);
   });
 
-  // Reading aloud: an agent's replies use its preferred voice when the user
-  // has that voice, and the selected voice otherwise. In a group conversation
-  // that is decided per reply, by the agent that wrote it.
+  // Reading aloud: the user can choose a voice for each agent, which its
+  // replies are read with instead of the selected voice. In a group
+  // conversation that is decided per reply, by the agent that wrote it.
+  // Choices made here apply at once, ahead of the data they are saved to.
+  let chosenVoices: Record<string, string | null> = $state({});
+
+  const voicedAgents = $derived(
+    (isGroup ? participants : agent ? [agent] : []).map((speaker) => ({
+      id: speaker.id,
+      name: speaker.name,
+      preferredVoiceId:
+        speaker.id in chosenVoices ? chosenVoices[speaker.id] : (speaker.preferredVoiceId ?? null)
+    }))
+  );
+
   function voiceFor(message: { metadata?: unknown }) {
     const speaker = isGroup
-      ? participants.find((participant) => participant.id === getMessageSpeaker(message)?.agentId)
-      : agent;
+      ? voicedAgents.find((participant) => participant.id === getMessageSpeaker(message)?.agentId)
+      : voicedAgents[0];
     return resolveVoiceId(speaker?.preferredVoiceId, $voices, $selectedVoice?.value);
   }
 
-  /** The agents that speak in a voice of their own, for the note under the voice picker. */
-  const agentVoices = $derived(
-    (isGroup ? participants : agent ? [agent] : []).flatMap((speaker) => {
-      const voice = $voices?.find((voice) => voice.voice_id === speaker.preferredVoiceId);
-      return voice ? [{ id: speaker.id, agent: speaker.name, voice: voice.name }] : [];
-    })
-  );
+  function handleVoiceChange(agentId: string, voiceId: string | null) {
+    chosenVoices[agentId] = voiceId;
+    // Group conversations carry their agents' voices.
+    client.invalidateQueries({ queryKey: ["conversations"] });
+  }
 
   function requestBody(extra: Record<string, unknown> = {}) {
     return {
@@ -1075,19 +1086,8 @@
 
 {#if apiKeys?.elevenlabs && $voices}
   <TtsSettings />
-  {#if agentVoices.length > 0}
-    <p class="text-sm text-muted-foreground">
-      {#if isGroup}
-        Read aloud in their own voices:
-        {agentVoices.map(({ agent, voice }) => `${agent} (${voice})`).join(", ")}.
-        {#if agentVoices.length < participants.length}
-          The other agents use the voice selected above.
-        {/if}
-      {:else}
-        {agentVoices[0].agent}'s replies are read aloud in its preferred voice, {agentVoices[0]
-          .voice}, not the voice selected above.
-      {/if}
-    </p>
+  {#if voicedAgents.length > 0}
+    <AgentVoiceSettings agents={voicedAgents} onChange={handleVoiceChange} />
   {/if}
 {/if}
 

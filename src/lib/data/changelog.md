@@ -2,7 +2,7 @@
 
 ## 14 Dec 2026
 
-- **New**: agents can have a preferred voice. When creating or editing an agent, if you have an ElevenLabs API key, you can now choose a voice next to its preferred model. That agent's replies are then read aloud in its voice, both with the Speak button and after a voice message, instead of the voice selected in the chat. It carries over to group conversations, where each reply is read in the voice of the agent that wrote it, so the agents sound different from one another. Agents without a preferred voice use the voice selected in the chat, and so does an agent whose voice isn't in your own ElevenLabs voices, such as a public agent made by someone else. The chat says under the voice picker which agents speak in their own voice.
+- **New**: you can give each agent its own voice. If you have an ElevenLabs API key, a chat with an agent now has a "Voice for (agent)" setting under the voice picker. Choose a voice there and that agent's replies are read aloud in it, both with the Speak button and after a voice message, instead of the voice selected in the chat. The choice is yours alone and is remembered for your account: it works for your own agents and for public agents made by others, and nobody else's choice for the same agent affects yours. It carries over to group conversations, which have a setting for every agent taking part, so each reply is read in its agent's voice and the agents sound different from one another. Agents left on "Selected voice" use the voice selected in the chat.
 - **Fixed**: clearing an agent's preferred model when editing it is now saved.
 
 ## 13 Dec 2026

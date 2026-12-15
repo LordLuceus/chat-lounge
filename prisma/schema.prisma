@@ -18,8 +18,6 @@ model Agent {
   verbosity           AgentVerbosity?      @default(default)
   greeting            String?              @db.Text
   preferredModelId    String?              @db.VarChar(100)
-  /// ElevenLabs voice ID the agent's replies are read aloud with
-  preferredVoiceId    String?              @db.VarChar(100)
   createdAt           DateTime             @default(now()) @db.Timestamp(3)
   updatedAt           DateTime             @default(now()) @updatedAt @db.Timestamp(3)
   user                User                 @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "agent_userId_user_id_fk")
@@ -38,14 +36,16 @@ model Agent {
 }
 
 model AgentUser {
-  agentId    String    @db.Char(36)
-  userId     String    @db.VarChar(100)
-  lastUsedAt DateTime? @db.Timestamp(3)
-  isOwner    Boolean   @default(false)
-  createdAt  DateTime  @default(now()) @db.Timestamp(3)
-  updatedAt  DateTime  @default(now()) @updatedAt @db.Timestamp(3)
-  agent      Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "agentUser_agentId_agent_id_fk")
-  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "agentUser_userId_user_id_fk")
+  agentId          String    @db.Char(36)
+  userId           String    @db.VarChar(100)
+  lastUsedAt       DateTime? @db.Timestamp(3)
+  isOwner          Boolean   @default(false)
+  /// ElevenLabs voice ID this user has the agent's replies read aloud with
+  preferredVoiceId String?   @db.VarChar(100)
+  createdAt        DateTime  @default(now()) @db.Timestamp(3)
+  updatedAt        DateTime  @default(now()) @updatedAt @db.Timestamp(3)
+  agent            Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "agentUser_agentId_agent_id_fk")
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "agentUser_userId_user_id_fk")
 
   @@id([agentId, userId])
   @@index([userId], map: "agentUser_userId_user_id_fk")

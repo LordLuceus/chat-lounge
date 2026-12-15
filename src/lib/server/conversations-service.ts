@@ -203,14 +203,18 @@ export async function getConversation(userId: string, conversationId: string) {
       model: true,
       conversationAgents: {
         orderBy: { position: "asc" },
-        include: {
-          agent: { select: { id: true, name: true, description: true, preferredVoiceId: true } }
-        }
+        include: { agent: { select: { id: true, name: true, description: true } } }
       }
     }
   });
 
   const { conversationAgents, ...rest } = conversation;
+
+  // The voice the user has chosen for each agent in a group conversation.
+  const voices = await prisma.agentUser.findMany({
+    where: { userId, agentId: { in: conversationAgents.map(({ agentId }) => agentId) } },
+    select: { agentId: true, preferredVoiceId: true }
+  });
 
   // The agent that wrote a message travels in its metadata, which is where
   // the chat keeps it for replies that haven't been saved yet.
@@ -231,7 +235,8 @@ export async function getConversation(userId: string, conversationId: string) {
         id: agent.id,
         name: agent.name,
         description: agent.description,
-        preferredVoiceId: agent.preferredVoiceId
+        preferredVoiceId:
+          voices.find((voice) => voice.agentId === agent.id)?.preferredVoiceId ?? null
       }))
   } as ConversationWithMessageMap;
 }

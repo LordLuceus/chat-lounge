@@ -13,8 +13,6 @@ export interface AgentCreateOptions {
   verbosity?: AgentVerbosity | null;
   greeting?: string | null;
   preferredModelId?: string | null;
-  /** ElevenLabs voice ID the agent's replies are read aloud with. */
-  preferredVoiceId?: string | null;
 }
 
 export type AgentWithUsage = Agent & {
@@ -119,7 +117,6 @@ export async function getAgent(userId: string, agentId: string) {
       verbosity: true,
       greeting: true,
       preferredModelId: true,
-      preferredVoiceId: true,
       preferredModel: {
         select: {
           id: true,
@@ -132,7 +129,8 @@ export async function getAgent(userId: string, agentId: string) {
           userId
         },
         select: {
-          lastUsedAt: true
+          lastUsedAt: true,
+          preferredVoiceId: true
         },
         take: 1
       }
@@ -143,6 +141,8 @@ export async function getAgent(userId: string, agentId: string) {
     ? {
         ...agent,
         lastUsedAt: agent.agentUsers[0]?.lastUsedAt,
+        // The voice this user has chosen for the agent, not a property of the agent.
+        preferredVoiceId: agent.agentUsers[0]?.preferredVoiceId ?? null,
         agentUsers: undefined // Remove the agentUsers array from the result
       }
     : null;
@@ -159,8 +159,7 @@ export async function createAgent({
   type,
   verbosity,
   greeting,
-  preferredModelId,
-  preferredVoiceId
+  preferredModelId
 }: AgentCreateOptions) {
   const result = await prisma.agent.create({
     data: {
@@ -172,8 +171,7 @@ export async function createAgent({
       type,
       verbosity,
       greeting,
-      preferredModelId,
-      preferredVoiceId
+      preferredModelId
     }
   });
 
@@ -224,6 +222,27 @@ export async function updateLastUsed(userId: string, agentId: string) {
     data: {
       lastUsedAt: new Date()
     }
+  });
+}
+
+/**
+ * Sets, or with null clears, the ElevenLabs voice this user has an agent's
+ * replies read aloud with. The choice belongs to the user, for any agent they
+ * can use, and is kept with their `AgentUser` row.
+ */
+export async function setPreferredVoice(userId: string, agentId: string, voiceId: string | null) {
+  const agent = await getAgent(userId, agentId);
+  if (!agent) throw new Error("Agent not found");
+
+  const agentUser = await prisma.agentUser.findFirst({ where: { userId, agentId } });
+  if (!agentUser) {
+    if (!voiceId) return;
+    await addAgentUser(agentId, userId, false);
+  }
+
+  await prisma.agentUser.updateMany({
+    where: { userId, agentId },
+    data: { preferredVoiceId: voiceId }
   });
 }
 
@@ -316,8 +335,7 @@ export async function forkAgent(userId: string, sourceAgentId: string, newName?:
       type: sourceAgent.type,
       verbosity: sourceAgent.verbosity,
       greeting: sourceAgent.greeting,
-      preferredModelId: sourceAgent.preferredModelId,
-      preferredVoiceId: sourceAgent.preferredVoiceId
+      preferredModelId: sourceAgent.preferredModelId
     }
   });
 

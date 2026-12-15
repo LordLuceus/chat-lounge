@@ -1,8 +1,8 @@
 /**
- * The voice a reply is read aloud with: its agent's preferred voice when that
- * is one of the user's own ElevenLabs voices, else the voice the user has
- * selected. Agents are shared and forked between users, whose voices differ,
- * so a preference the user doesn't have is passed over.
+ * The voice a reply is read aloud with: the voice the user has chosen for its
+ * agent when that is still one of their ElevenLabs voices, else the voice
+ * selected in the chat. A chosen voice can go missing when it is deleted from
+ * the ElevenLabs account or the API key changes.
  */
 export function resolveVoiceId(
   preferredVoiceId: string | null | undefined,

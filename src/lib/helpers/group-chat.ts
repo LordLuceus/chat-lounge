@@ -22,7 +22,7 @@ export interface GroupParticipant {
   id: string;
   name: string;
   description?: string | null;
-  /** ElevenLabs voice ID the agent's replies are read aloud with. */
+  /** ElevenLabs voice ID the user has chosen to have the agent's replies read aloud with. */
   preferredVoiceId?: string | null;
 }
 

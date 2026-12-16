@@ -55,6 +55,7 @@ import {
 } from "@openrouter/ai-sdk-provider";
 import type { Agent, Model } from "@prisma/client";
 import {
+  APICallError,
   convertToModelMessages,
   wrapLanguageModel,
   defaultSettingsMiddleware,
@@ -98,6 +99,31 @@ export interface GroupTurn {
 }
 
 const displayName = (username: string) => username.charAt(0).toUpperCase() + username.slice(1);
+
+class ClaudeRateLimitError extends Error {}
+
+// A subscription limit can last much longer than the SDK's default retry window.
+// Preserve provider-directed retries and errors other than an untimed 429.
+async function withClaudeLimitHandling<T>(call: () => PromiseLike<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    if (
+      !APICallError.isInstance(error) ||
+      error.statusCode !== 429 ||
+      error.responseHeaders?.["retry-after"] ||
+      error.responseHeaders?.["retry-after-ms"]
+    ) {
+      throw error;
+    }
+    const id = error.responseHeaders?.["request-id"];
+    const reference = id && /^req_[a-zA-Z0-9_-]+$/.test(id) ? ` Request ID: ${id}.` : "";
+    const detail = error.message && error.message !== "Error" ? ` ${error.message}` : "";
+    throw new ClaudeRateLimitError(
+      `Anthropic returned a rate limit for this request (HTTP 429).${detail} Check Claude usage or try another model. Subscription access can differ from Claude Code.${reference}`
+    );
+  }
+}
 
 class AIService {
   private client:
@@ -151,14 +177,32 @@ class AIService {
     } else if (provider === "google") {
       this.client = createGoogleGenerativeAI({ apiKey });
     } else if (provider === "anthropic") {
-      this.client = createAnthropic(
+      const anthropic = createAnthropic(
         oauth
           ? {
               authToken: apiKey,
-              headers: { "anthropic-beta": "oauth-2025-04-20" }
+              // Match the beta Messages API used by Pi for Claude subscription grants.
+              headers: { "anthropic-beta": "claude-code-20250219,oauth-2025-04-20" },
+              fetch: (input, init) => {
+                const url = new URL(input instanceof Request ? input.url : input);
+                if (url.pathname !== "/v1/messages") return fetch(input, init);
+                url.searchParams.set("beta", "true");
+                return fetch(input instanceof Request ? new Request(url, input) : url, init);
+              }
             }
           : { apiKey }
       );
+      this.client = oauth
+        ? (id: string) =>
+            wrapLanguageModel({
+              model: anthropic(id),
+              middleware: {
+                specificationVersion: "v3",
+                wrapStream: ({ doStream }) => withClaudeLimitHandling(doStream),
+                wrapGenerate: ({ doGenerate }) => withClaudeLimitHandling(doGenerate)
+              }
+            })
+        : anthropic;
     } else if (provider === "xai") {
       this.client = createXai({ apiKey });
     } else if (provider === "openrouter") {
@@ -675,6 +719,7 @@ class AIService {
         });
         return { next: output.next, reason: output.reason, structured: true };
       } catch (error) {
+        if (error instanceof ClaudeRateLimitError) throw error;
         console.warn(
           `Structured next-speaker choice failed with ${modelId}; asking for plain text:`,
           error

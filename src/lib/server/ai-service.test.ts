@@ -810,7 +810,8 @@ it.each(["anthropic", "openai"] as const)(
         expect(body.store).toBe(false);
         expect(body.reasoning.effort).toBe("high");
       } else {
-        expect(String(url)).toContain("https://api.anthropic.com/v1/messages");
+        expect(String(url)).toBe("https://api.anthropic.com/v1/messages?beta=true");
+        expect(headers.get("anthropic-beta")).toContain("claude-code-20250219");
         expect(headers.get("anthropic-beta")).toContain("oauth-2025-04-20");
       }
     } finally {
@@ -818,3 +819,67 @@ it.each(["anthropic", "openai"] as const)(
     }
   }
 );
+
+it("reports Claude OAuth throttling once without exposing the request or retrying", async () => {
+  const { streamText: realStream, generateText: realGenerate } =
+    await vi.importActual<typeof import("ai")>("ai");
+  const fetchMock = vi.fn(async () =>
+    Response.json(
+      {
+        type: "error",
+        error: { type: "rate_limit_error", message: "Error" },
+        request_id: "req_test"
+      },
+      { status: 429, headers: { "request-id": "req_test", "x-should-retry": "true" } }
+    )
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    const service = new AIService("anthropic" as never, "oauth-token", true);
+    await service.run([user("u", "user", "Hello")], { ...MODEL, id: "claude-opus-5-5" }, "user_1");
+    const { options, finish } = lastCall();
+    const errors: unknown[] = [];
+    const request = { model: options.model, prompt: "private prompt" };
+    const result = realStream({
+      ...request,
+      onError: ({ error }) => {
+        errors.push(error);
+      }
+    });
+    await result.consumeStream();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(errors).toHaveLength(1);
+    const message = finish.onError(errors[0]);
+    expect(message).toContain("HTTP 429");
+    expect(message).toContain("req_test");
+    expect(message).not.toContain("private prompt");
+    expect(message).not.toContain("oauth-token");
+    await expect(realGenerate(request)).rejects.toThrow("HTTP 429");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the normal Messages endpoint and authentication for Anthropic API keys", async () => {
+  const fetchMock = vi.fn<(url: URL, init: RequestInit) => Promise<Response>>(
+    async () => new Response("", { headers: { "Content-Type": "text/event-stream" } })
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    const service = new AIService("anthropic" as never, "api-key");
+    await service.run([user("u", "user", "Hello")], MODEL, "user_1");
+    const { options } = lastCall();
+    await options.model.doStream({
+      prompt: [{ role: "user", content: [{ type: "text", text: "hello" }] }]
+    });
+    const [url, init] = fetchMock.mock.calls[0];
+    const headers = new Headers(init.headers);
+    expect(String(url)).toBe("https://api.anthropic.com/v1/messages");
+    expect(headers.get("x-api-key")).toBe("api-key");
+    expect(headers.has("authorization")).toBe(false);
+    expect(headers.get("anthropic-beta") ?? "").not.toContain("claude-code");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

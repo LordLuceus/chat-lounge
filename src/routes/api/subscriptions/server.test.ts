@@ -134,3 +134,97 @@ it("does not accept an identity-only grant", async () => {
   await expect(post("finish", "openai", redirect(url))).rejects.toMatchObject({ status: 400 });
   expect(await getChatProviders("alice")).toEqual([]);
 });
+
+async function connectClaude() {
+  const url = await start("anthropic");
+  exchange.mockResolvedValueOnce(grant());
+  await post("finish", "anthropic", "approval#" + url.searchParams.get("state"));
+  exchange.mockClear();
+}
+
+it("checks only the current user's Claude limits, including the independent OAuth app window", async () => {
+  await connectClaude();
+  await expect(post("usage", "anthropic", undefined, "bob")).rejects.toMatchObject({ status: 401 });
+  expect(exchange).not.toHaveBeenCalled();
+  exchange.mockResolvedValueOnce(
+    Response.json({
+      seven_day_oauth_apps: { utilization: 100, resets_at: "2026-12-20T00:00:00Z" },
+      seven_day: { utilization: 20 },
+      five_hour: null,
+      extra_usage: { used_credits: 123 },
+      email: "private"
+    })
+  );
+  const response = await post("usage", "anthropic");
+  expect(await response.json()).toEqual({
+    usage: [
+      {
+        key: "seven_day_oauth_apps",
+        label: "Weekly OAuth apps",
+        percent: 100,
+        resetsAt: "2026-12-20T00:00:00Z"
+      },
+      { key: "seven_day", label: "Weekly overall", percent: 20, resetsAt: null }
+    ]
+  });
+  expect(exchange.mock.calls[0][0]).toBe("https://api.anthropic.com/api/oauth/usage");
+  expect(exchange.mock.calls[0][1].headers.Authorization).toBe("Bearer private-access");
+});
+
+it("tests the selected Claude model only once without chat data or tools", async () => {
+  await connectClaude();
+  const testModel = (model: string) =>
+    POST(
+      requestEvent({
+        userId: "alice",
+        headers: { origin: "http://localhost" },
+        body: { provider: "anthropic", action: "test", model }
+      })
+    );
+  await expect(testModel("gpt-test")).rejects.toMatchObject({ status: 400 });
+  await db.current.model.create({
+    data: { id: "claude-opus-5-5", name: "Opus", provider: "anthropic", tokenLimit: 1000 }
+  });
+  exchange.mockResolvedValueOnce(
+    Response.json(
+      { type: "error", error: { type: "rate_limit_error", message: "private" } },
+      { status: 429, headers: { "request-id": "req_example" } }
+    )
+  );
+  const result = await (await testModel("claude-opus-5-5")).json();
+  expect(result.message).toContain("HTTP 429");
+  expect(result.message).toContain("req_example");
+  expect(result.message).not.toContain("private");
+  expect(exchange).toHaveBeenCalledOnce();
+  const body = JSON.parse(exchange.mock.calls[0][1].body);
+  expect(body).toMatchObject({ model: "claude-opus-5-5", stream: true, max_tokens: 64 });
+  expect(body.tools).toBeUndefined();
+  expect(body.system).toBeUndefined();
+  expect(body.messages).toHaveLength(1);
+  expect(JSON.stringify(body.messages)).toContain("Reply with OK.");
+});
+
+it("reports a text response from a minimal Claude stream", async () => {
+  await connectClaude();
+  await db.current.model.create({
+    data: { id: "claude-test", name: "Test", provider: "anthropic", tokenLimit: 1000 }
+  });
+  const events = [
+    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK" } },
+    { type: "content_block_stop", index: 0 }
+  ];
+  exchange.mockResolvedValueOnce(
+    new Response(events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""), {
+      headers: { "Content-Type": "text/event-stream" }
+    })
+  );
+  const result = await POST(
+    requestEvent({
+      userId: "alice",
+      headers: { origin: "http://localhost" },
+      body: { provider: "anthropic", action: "test", model: "claude-test" }
+    })
+  );
+  expect((await result.json()).message).toContain("Claude answered");
+});

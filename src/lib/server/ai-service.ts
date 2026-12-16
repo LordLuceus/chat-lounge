@@ -1,3 +1,4 @@
+import { claudeSubscriptionClient } from "./claude-subscription";
 import corePrompt from "$lib/data/base_instructions.md?raw";
 import charPrompt from "$lib/data/character_prompt.txt?raw";
 import chessGuidelines from "$lib/data/chess_guidelines.md?raw";
@@ -120,7 +121,7 @@ async function withClaudeLimitHandling<T>(call: () => PromiseLike<T>): Promise<T
     const reference = id && /^req_[a-zA-Z0-9_-]+$/.test(id) ? ` Request ID: ${id}.` : "";
     const detail = error.message && error.message !== "Error" ? ` ${error.message}` : "";
     throw new ClaudeRateLimitError(
-      `Anthropic returned a rate limit for this request (HTTP 429).${detail} Check Claude usage or try another model. Subscription access can differ from Claude Code.${reference}`
+      `Anthropic returned a rate limit for this request (HTTP 429).${detail} Open Settings → Claude → Troubleshoot to test this model and check OAuth limits.${reference}`
     );
   }
 }
@@ -177,21 +178,7 @@ class AIService {
     } else if (provider === "google") {
       this.client = createGoogleGenerativeAI({ apiKey });
     } else if (provider === "anthropic") {
-      const anthropic = createAnthropic(
-        oauth
-          ? {
-              authToken: apiKey,
-              // Match the beta Messages API used by Pi for Claude subscription grants.
-              headers: { "anthropic-beta": "claude-code-20250219,oauth-2025-04-20" },
-              fetch: (input, init) => {
-                const url = new URL(input instanceof Request ? input.url : input);
-                if (url.pathname !== "/v1/messages") return fetch(input, init);
-                url.searchParams.set("beta", "true");
-                return fetch(input instanceof Request ? new Request(url, input) : url, init);
-              }
-            }
-          : { apiKey }
-      );
+      const anthropic = oauth ? claudeSubscriptionClient(apiKey) : createAnthropic({ apiKey });
       this.client = oauth
         ? (id: string) =>
             wrapLanguageModel({

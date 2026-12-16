@@ -40,6 +40,7 @@
       />
       <SubscriptionAccount
         provider="anthropic"
+        models={data.claudeModels}
         connected={data.subscriptions.some((p) => p === "anthropic")}
         hasKey={data.apiKeys.anthropic}
       />

@@ -6,11 +6,22 @@
   const {
     provider,
     connected,
-    hasKey
-  }: { provider: "openai" | "anthropic"; connected: boolean; hasKey: boolean } = $props();
+    hasKey,
+    models = []
+  }: {
+    provider: "openai" | "anthropic";
+    connected: boolean;
+    hasKey: boolean;
+    models?: { label: string; value: string }[];
+  } = $props();
   const name = $derived(provider === "openai" ? "ChatGPT" : "Claude");
   let url = $state("");
   let code = $state("");
+  let model = $state("");
+  let report = $state("");
+  let usage = $state<
+    { key: string; label: string; percent: number; resetsAt: string | null }[] | null
+  >(null);
   let busy = $state(false);
   let failure = $state("");
 
@@ -20,9 +31,11 @@
     failure = "";
   }
 
-  async function submit(action: "start" | "finish" | "disconnect") {
+  async function submit(action: "test" | "usage" | "start" | "finish" | "disconnect") {
     if (busy) return;
     busy = true;
+    if (action !== "test") usage = null;
+    if (action !== "usage") report = "";
     failure = "";
     try {
       const response = await fetch("/api/subscriptions", {
@@ -31,6 +44,7 @@
         body: JSON.stringify({
           provider,
           action,
+          model: action === "test" ? model : undefined,
           code: action === "finish" ? code.trim() : undefined
         })
       });
@@ -40,7 +54,9 @@
         return;
       }
       clear();
-      if (action === "start") url = result.url;
+      if (action === "test") report = result.message;
+      else if (action === "usage") usage = result.usage;
+      else if (action === "start") url = result.url;
       else await invalidateAll();
     } catch {
       failure = "Could not reach Chat Lounge. Please try again.";
@@ -71,6 +87,64 @@
       </div>
     {/if}
   </div>
+  {#if connected && provider === "anthropic" && !url}
+    <details class="mt-3 text-sm">
+      <summary class="cursor-pointer font-medium">Troubleshoot</summary>
+      <div class="mt-3 grid gap-2">
+        {#if models.length}
+          <label class="grid gap-1">
+            Claude model
+            <select
+              class="rounded-md border border-input bg-background p-2"
+              bind:value={model}
+              disabled={busy}
+              onchange={() => (report = "")}
+            >
+              <option value="">Select a model</option>
+              {#each models as option}
+                <option value={option.value}>{option.label}</option>
+              {/each}
+            </select>
+          </label>
+          <p>
+            Send “Reply with OK.” once using your subscription. This uses up to 64 output tokens and
+            sends no chat history or tools.
+          </p>
+          <Button variant="outline" disabled={busy || !model} onclick={() => submit("test")}
+            >Test model</Button
+          >
+          {#if report}<p role="status">{report}</p>{/if}
+        {/if}
+        <Button variant="outline" disabled={busy} onclick={() => submit("usage")}
+          >Check usage</Button
+        >
+      </div>
+      {#if usage}
+        <div class="mt-3 grid gap-2 text-sm" role="status">
+          {#each usage as item}
+            <div>
+              <div class="flex justify-between gap-2">
+                <span>{item.label}</span>
+                <strong class:text-destructive={item.percent >= 100}>{item.percent}% used</strong>
+              </div>
+              {#if item.resetsAt}
+                <span class="text-muted-foreground"
+                  >Resets {new Date(item.resetsAt).toLocaleString()}</span
+                >
+              {/if}
+            </div>
+          {:else}
+            <p>Anthropic did not return any known usage limits.</p>
+          {/each}
+          {#if !usage.some((item) => item.key === "seven_day_oauth_apps")}
+            <p>Anthropic did not report a separate OAuth app allowance.</p>
+          {:else}
+            <p>The OAuth app limit can apply even when Claude Code still works.</p>
+          {/if}
+        </div>
+      {/if}
+    </details>
+  {/if}
   {#if connected && hasKey}
     <p class="mt-2 text-sm text-muted-foreground">
       Disconnecting switches chats back to your saved API key.

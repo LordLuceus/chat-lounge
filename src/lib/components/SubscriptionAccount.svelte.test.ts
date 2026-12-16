@@ -37,3 +37,37 @@ it.each(["openai", "anthropic"] as const)(
     expect(screen.queryByDisplayValue("approval")).toBeNull();
   }
 );
+
+it("runs Claude diagnostics only on demand", async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ message: "HTTP 429" }))
+    .mockResolvedValueOnce(
+      Response.json({
+        usage: [
+          { key: "seven_day_oauth_apps", label: "Weekly OAuth apps", percent: 12, resetsAt: null }
+        ]
+      })
+    );
+  vi.stubGlobal("fetch", request);
+  const user = userEvent.setup();
+  render(SubscriptionAccount, {
+    provider: "anthropic",
+    connected: true,
+    hasKey: true,
+    models: [{ value: "claude-test", label: "Claude test" }]
+  });
+  await user.click(screen.getByText("Troubleshoot"));
+  await user.selectOptions(screen.getByRole("combobox"), "claude-test");
+  expect(request).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Test model" }));
+  await screen.findByText("HTTP 429");
+  expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({
+    provider: "anthropic",
+    action: "test",
+    model: "claude-test"
+  });
+  await user.click(screen.getByRole("button", { name: "Check usage" }));
+  await screen.findByText("12% used");
+  expect(screen.getByText("HTTP 429")).toBeTruthy();
+});

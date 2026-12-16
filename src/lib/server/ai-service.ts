@@ -56,6 +56,8 @@ import {
 import type { Agent, Model } from "@prisma/client";
 import {
   convertToModelMessages,
+  wrapLanguageModel,
+  defaultSettingsMiddleware,
   generateText,
   Output,
   stepCountIs,
@@ -99,6 +101,7 @@ const displayName = (username: string) => username.charAt(0).toUpperCase() + use
 
 class AIService {
   private client:
+    | ((id: string) => ReturnType<typeof wrapLanguageModel>)
     | MistralProvider
     | OpenAIProvider
     | GoogleGenerativeAIProvider
@@ -129,16 +132,33 @@ class AIService {
 
   constructor(
     private provider: AIProvider,
-    private apiKey: string
+    apiKey: string,
+    oauth = false
   ) {
     if (provider === "mistral") {
       this.client = createMistral({ apiKey });
     } else if (provider === "openai") {
-      this.client = createOpenAI({ apiKey });
+      const openai = createOpenAI({ apiKey });
+      this.client = oauth
+        ? (id: string) =>
+            wrapLanguageModel({
+              model: openai.responses(id),
+              middleware: defaultSettingsMiddleware({
+                settings: { providerOptions: { openai: { store: false } } }
+              })
+            })
+        : openai;
     } else if (provider === "google") {
       this.client = createGoogleGenerativeAI({ apiKey });
     } else if (provider === "anthropic") {
-      this.client = createAnthropic({ apiKey });
+      this.client = createAnthropic(
+        oauth
+          ? {
+              authToken: apiKey,
+              headers: { "anthropic-beta": "oauth-2025-04-20" }
+            }
+          : { apiKey }
+      );
     } else if (provider === "xai") {
       this.client = createXai({ apiKey });
     } else if (provider === "openrouter") {

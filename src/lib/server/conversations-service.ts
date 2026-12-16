@@ -15,7 +15,7 @@ import {
 } from "$lib/helpers";
 import { getAgent } from "$lib/server/agents-service";
 import AIService from "$lib/server/ai-service";
-import { getApiKey } from "$lib/server/api-keys-service";
+import { getChatKey } from "$lib/server/api-keys-service";
 import { prisma } from "$lib/server/db";
 import { getModel } from "$lib/server/models-service";
 import { bulkDeleteFilesFromR2 } from "$lib/server/r2-storage";
@@ -674,13 +674,13 @@ async function generateConversationName(
 
   if (!model) return null;
 
-  const apiKey = await getApiKey(userId, model.provider as AIProvider);
+  const apiKey = await getChatKey(userId, model.provider as AIProvider);
 
   if (!apiKey) return null;
 
   const modelIdToUse = await getUtilityModelId(apiKey.provider, model.id);
 
-  const service = new AIService(apiKey.provider as AIProvider, apiKey.key);
+  const service = new AIService(apiKey.provider as AIProvider, apiKey.key, apiKey.oauth);
 
   return service.generateConversationName(messages, modelIdToUse, userId);
 }

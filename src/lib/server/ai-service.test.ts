@@ -779,3 +779,42 @@ describe("AIService helpers", () => {
     expect(followups).toEqual(["What about Florence?", "How long is the flight?", "Book it."]);
   });
 });
+
+it.each(["anthropic", "openai"] as const)(
+  "sends %s subscription requests through the streaming SDK with bearer auth",
+  async (provider) => {
+    const fetchMock = vi.fn<(url: URL, init: RequestInit) => Promise<Response>>(
+      async () => new Response("", { headers: { "Content-Type": "text/event-stream" } })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const service = new AIService(provider as never, "oauth-token", true);
+      const id = provider === "openai" ? "gpt-5.4" : "claude-sonnet-4-6";
+      await service.run([user("u", "user", "Hello")], { ...MODEL, id, provider }, "user_1");
+      const { options } = lastCall();
+      await options.model.doStream({
+        prompt: [{ role: "user", content: [{ type: "text", text: "hello" }] }],
+        tools: [
+          { type: "function", name: "currentTime", inputSchema: { type: "object", properties: {} } }
+        ],
+        providerOptions: options.providerOptions
+      });
+      const [url, init] = fetchMock.mock.calls[0];
+      const headers = new Headers(init.headers);
+      expect(headers.get("authorization")).toBe("Bearer oauth-token");
+      expect(headers.has("x-api-key")).toBe(false);
+      const body = JSON.parse(String(init.body));
+      expect(body).toMatchObject({ model: id, stream: true, tools: [{ name: "currentTime" }] });
+      if (provider === "openai") {
+        expect(String(url)).toBe("https://api.openai.com/v1/responses");
+        expect(body.store).toBe(false);
+        expect(body.reasoning.effort).toBe("high");
+      } else {
+        expect(String(url)).toContain("https://api.anthropic.com/v1/messages");
+        expect(headers.get("anthropic-beta")).toContain("oauth-2025-04-20");
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+);

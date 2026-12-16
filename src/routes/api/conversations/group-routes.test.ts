@@ -26,7 +26,7 @@ vi.mock("$lib/server/ai-service", () => ({
     chooseNextSpeaker = mocks.chooseNextSpeaker;
   }
 }));
-vi.mock("$lib/server/api-keys-service", () => ({ getApiKey: mocks.getApiKey }));
+vi.mock("$lib/server/api-keys-service", () => ({ getChatKey: mocks.getApiKey }));
 vi.mock("$lib/server/models-service", () => ({ getModel: mocks.getModel }));
 vi.mock("$lib/server/users-service", () => ({ getUser: mocks.getUser }));
 vi.mock("$lib/server/utility-models-service", () => ({

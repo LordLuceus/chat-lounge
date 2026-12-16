@@ -47,7 +47,8 @@ const {
   continueSharedGroupConversation,
   addToFolder
 } = await import("./conversations-service");
-const { saveApiKey } = await import("./api-keys-service");
+const credentials = await import("./api-keys-service");
+const { saveApiKey } = credentials;
 
 const USER = "user_1";
 const OTHER_USER = "user_2";
@@ -424,6 +425,56 @@ describe("createConversation", () => {
     ]);
     expect(await activeBranch(conversation.id)).toEqual(["Hi", "Hello!"]);
     expect(naming.generateConversationName).toHaveBeenCalledOnce();
+  });
+
+  it("names ChatGPT conversations with Astra even when the API utility model is Luna", async () => {
+    await prisma.current.model.create({ data: { ...MODEL, id: "gpt-6.2-astra" } });
+    await prisma.current.utilityModel.create({
+      data: { provider: "openai", modelId: "gpt-6-luna" }
+    });
+    const key = vi
+      .spyOn(credentials, "getChatKey")
+      .mockImplementationOnce(async (_userId, provider) => ({
+        provider,
+        key: "token",
+        oauth: true
+      }));
+    try {
+      const messages = [{ role: "user", parts: text("Hello") }] as DBMessage[];
+      const saved = await createConversation({
+        userId: USER,
+        agentId: null,
+        modelId: "gpt-6.2-astra",
+        messages
+      });
+      expect(saved.name).toBe("Generated Title");
+      expect(naming.generateConversationName).toHaveBeenCalledWith(messages, "gpt-6.2-astra", USER);
+    } finally {
+      key.mockRestore();
+    }
+  });
+
+  it("returns the saved chat and its messages when the title model fails", async () => {
+    await giveApiKey();
+    naming.generateConversationName.mockRejectedValueOnce(new Error("private prompt"));
+    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const conversation = await createConversation({
+        userId: USER,
+        modelId: MODEL.id,
+        agentId: null,
+        messages: [
+          { role: "user", parts: text("Hello") },
+          { role: "assistant", parts: text("Hi") }
+        ] as DBMessage[]
+      });
+      expect(conversation.name).toBe("New Chat");
+      expect(await activeBranch(conversation.id)).toEqual(["Hello", "Hi"]);
+      expect(prisma.current.$tables.conversation).toHaveLength(1);
+      expect(JSON.stringify(log.mock.calls)).not.toContain("private prompt");
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("keeps the default name when there are no messages", async () => {

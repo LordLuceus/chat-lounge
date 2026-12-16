@@ -8,7 +8,7 @@ import {
   type NextSpeakerResult
 } from "$lib/helpers";
 import AIService from "$lib/server/ai-service";
-import { getApiKey } from "$lib/server/api-keys-service";
+import { getChatKey } from "$lib/server/api-keys-service";
 import { getConversation } from "$lib/server/conversations-service";
 import { getModel } from "$lib/server/models-service";
 import { getUser } from "$lib/server/users-service";
@@ -57,7 +57,7 @@ export const POST = (async ({ locals, params, request }) => {
   let result: NextSpeakerResult = { agentId: inRotation?.id ?? null, reason: "rotation" };
   try {
     const model = conversation.modelId ? await getModel(conversation.modelId) : null;
-    const apiKey = model && (await getApiKey(userId, model.provider as AIProvider));
+    const apiKey = model && (await getChatKey(userId, model.provider as AIProvider));
     const user = await getUser(userId);
 
     if (model && apiKey && user) {
@@ -65,12 +65,13 @@ export const POST = (async ({ locals, params, request }) => {
       const transcript = buildTranscript(messages, userName);
       if (pending) transcript.push({ speaker: `${userName} (user)`, content: pending });
 
-      const moderatorModel = await getUtilityModelId(apiKey.provider, model.id);
+      const moderatorModel = await getUtilityModelId(apiKey.provider, model.id, apiKey.oauth);
       result.moderatorModel = moderatorModel;
 
       const { next, reason } = await new AIService(
         apiKey.provider as AIProvider,
-        apiKey.key
+        apiKey.key,
+        apiKey.oauth
       ).chooseNextSpeaker(participants, transcript, moderatorModel, userName, {
         required,
         lastSpeaker: lastSpeaker?.name

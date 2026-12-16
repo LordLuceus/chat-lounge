@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SubscriptionAccount from "$lib/components/SubscriptionAccount.svelte";
   import ApiKeyManager from "$lib/components/ApiKeyManager.svelte";
   import McpServerManager from "$lib/components/McpServerManager.svelte";
   import BaseInstructionsManager from "$lib/components/BaseInstructionsManager.svelte";
@@ -26,15 +27,30 @@
   <Show when="signed-in">
     <h1>Settings</h1>
     <p>Welcome, {user?.username}!</p>
-    <p>Here you can manage your API keys, tool servers and custom model instructions.</p>
+    <h2>Subscription accounts</h2>
+    <div class="grid w-full max-w-xl gap-3">
+      <p>
+        Connect an account to use its models in chat. Your subscription takes priority over a saved
+        API key for chats, titles and follow-ups. Model access and usage limits depend on your plan.
+      </p>
+      <SubscriptionAccount
+        provider="openai"
+        connected={data.subscriptions.some((p) => p === "openai")}
+        hasKey={data.apiKeys.openai}
+      />
+      <SubscriptionAccount
+        provider="anthropic"
+        models={data.claudeModels}
+        connected={data.subscriptions.some((p) => p === "anthropic")}
+        hasKey={data.apiKeys.anthropic}
+      />
+    </div>
     <h2>API Keys</h2>
     <p>
-      Manage your API keys for supported providers. To use the app, at least one of Mistral, OpenAI,
-      Google, Anthropic, XAI, or OpenRouter is required. ElevenLabs is required for voice
-      conversations.
+      Saved keys can also be used for chat. Image generation requires a separate API key and may
+      incur charges. Voice conversations require ElevenLabs.
     </p>
-
-    <ApiKeyManager keys={data?.keys || {}} {form} />
+    <ApiKeyManager keys={data.apiKeys} {form} />
 
     <h2>Tool Servers (MCP)</h2>
     <p>

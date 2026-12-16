@@ -45,6 +45,15 @@ describe("getUtilityModelId", () => {
     );
   });
 
+  it("keeps subscription requests on the conversation model despite an API override", async () => {
+    await setUtilityModel(AIProvider.openai, "gpt-6-luna");
+    expect(await getUtilityModelId(AIProvider.openai, "gpt-6.2-astra", true)).toBe("gpt-6.2-astra");
+    expect(await getUtilityModelId(AIProvider.openai, "gpt-6.2-astra", false)).toBe("gpt-6-luna");
+    expect(await getUtilityModelId(AIProvider.anthropic, "claude-opus-5-5", true)).toBe(
+      "claude-opus-5-5"
+    );
+  });
+
   it("replaces an earlier choice and goes back to the default on reset", async () => {
     await setUtilityModel(AIProvider.openai, "a");
     await setUtilityModel(AIProvider.openai, "b");

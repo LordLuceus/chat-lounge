@@ -1,4 +1,4 @@
-import { getApiKeyProviders } from "$lib/server/api-keys-service";
+import { getChatProviders } from "$lib/server/api-keys-service";
 import { prisma } from "$lib/server/db";
 import { ReasoningType } from "$lib/types/db";
 import {
@@ -55,7 +55,7 @@ export async function getModel(id: string) {
 }
 
 export async function getUserModels(userId: string, searchText?: string) {
-  const providers = await getApiKeyProviders(userId);
+  const providers = await getChatProviders(userId);
 
   if (providers.length === 0) {
     return [];
@@ -65,7 +65,7 @@ export async function getUserModels(userId: string, searchText?: string) {
 }
 
 export async function getUserModelsGroupedByProvider(userId: string) {
-  const providers = (await getApiKeyProviders(userId)).sort();
+  const providers = (await getChatProviders(userId)).sort();
 
   if (providers.length === 0) {
     return [];

@@ -26,7 +26,7 @@ vi.mock("$lib/server/ai-service", () => ({
     chooseNextSpeaker = mocks.chooseNextSpeaker;
   }
 }));
-vi.mock("$lib/server/api-keys-service", () => ({ getApiKey: mocks.getApiKey }));
+vi.mock("$lib/server/api-keys-service", () => ({ getChatKey: mocks.getApiKey }));
 vi.mock("$lib/server/models-service", () => ({ getModel: mocks.getModel }));
 vi.mock("$lib/server/users-service", () => ({ getUser: mocks.getUser }));
 vi.mock("$lib/server/utility-models-service", () => ({
@@ -68,7 +68,7 @@ function conversation(messages: Array<{ role: string; text: string; agent?: type
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.getModel.mockResolvedValue({ id: "gpt-x", provider: "openai" });
-  mocks.getApiKey.mockResolvedValue({ provider: "openai", key: "sk" });
+  mocks.getApiKey.mockResolvedValue({ provider: "openai", key: "sk", oauth: false });
   mocks.getUser.mockResolvedValue({ id: "user_1", username: "tess" });
 });
 
@@ -200,7 +200,7 @@ describe("POST /api/conversations/[id]/next-speaker", () => {
     });
     // The moderator is the utility model of the conversation's model's provider.
     expect(mocks.getApiKey).toHaveBeenCalledWith("user_1", "openai");
-    expect(mocks.getUtilityModelId).toHaveBeenCalledWith("openai", "gpt-x");
+    expect(mocks.getUtilityModelId).toHaveBeenCalledWith("openai", "gpt-x", false);
     expect(mocks.chooseNextSpeaker).toHaveBeenCalledWith(
       [ada, alan],
       [

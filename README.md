@@ -35,6 +35,14 @@ A full-featured AI chat application built with SvelteKit, supporting multiple AI
 - **Auth**: Clerk authentication
 - **Real-time**: Socket.io for live updates
 
+## Subscription OAuth
+
+Settings lets each user connect ChatGPT or Claude independently of their Clerk login. Apply the Prisma migrations, regenerate the client and configure the existing `API_KEY_ENCRYPTION_KEY`. Serve the app over HTTPS and configure SvelteKit's public origin correctly behind a proxy. No local CLI or bridge is required.
+
+The [sign-in instructions](src/lib/data/getting-started.md) cover the manual return step. ChatGPT uses dynamic client registration and the direct Responses API scope. Claude uses an unofficial public-client flow with profile and inference scopes. Provider policies, supported models and plan limits apply. The model picker uses the normal provider catalog and cannot verify each plan's entitlements.
+
+Chat Lounge stores per-user credentials encrypted, refreshes them on demand and uses subscriptions before saved keys for chat and background requests. Failed subscription requests never retry with a paid key. Image generation uses separate API keys. Disconnecting removes local credentials. To revoke access at the provider, use the provider's account settings.
+
 ## Quick Start
 
 ### Prerequisites

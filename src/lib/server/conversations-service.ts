@@ -354,9 +354,7 @@ export async function createConversation({
     );
   }
 
-  if (messages.length === 0) return getConversation(userId, conversation.id);
-  const title = await generateConversationName(messages, modelId, userId);
-  if (title) await updateConversation(conversation.id, { name: title });
+  if (messages.length) await nameConversation(conversation.id, userId, messages, modelId);
 
   return getConversation(userId, conversation.id);
 }
@@ -646,8 +644,8 @@ function createMessageMap(messages: DBMessage[]): Record<string, DBMessage> {
 }
 
 /**
- * Gives a conversation that was created empty its title, from its first
- * exchange. Failing to generate one leaves the name it has.
+ * Naming is optional. A provider failure must not fail the request after
+ * the conversation and its messages have already been saved.
  */
 export async function nameConversation(
   conversationId: string,
@@ -659,7 +657,12 @@ export async function nameConversation(
     const title = await generateConversationName(messages, modelId, userId);
     if (title) await updateConversation(conversationId, { name: title });
   } catch (error) {
-    console.error(`Failed to name conversation ${conversationId}:`, error);
+    // SDK errors can include the full prompt and provider response.
+    console.warn("Could not generate conversation title", {
+      conversationId,
+      modelId,
+      error: error instanceof Error ? error.name : "Unknown error"
+    });
   }
 }
 
@@ -678,7 +681,7 @@ async function generateConversationName(
 
   if (!apiKey) return null;
 
-  const modelIdToUse = await getUtilityModelId(apiKey.provider, model.id);
+  const modelIdToUse = await getUtilityModelId(apiKey.provider, model.id, apiKey.oauth);
 
   const service = new AIService(apiKey.provider as AIProvider, apiKey.key, apiKey.oauth);
 
@@ -713,8 +716,7 @@ export async function importChat(
       updateProgress(Math.round((messages.indexOf(message) / messages.length) * 100));
   }
 
-  const title = await generateConversationName(messages, modelId, userId);
-  if (title) await updateConversation(conversationId, { name: title });
+  await nameConversation(conversationId, userId, messages, modelId);
 
   if (updateProgress) updateProgress(100);
 

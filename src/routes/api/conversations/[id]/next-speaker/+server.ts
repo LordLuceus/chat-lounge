@@ -65,7 +65,7 @@ export const POST = (async ({ locals, params, request }) => {
       const transcript = buildTranscript(messages, userName);
       if (pending) transcript.push({ speaker: `${userName} (user)`, content: pending });
 
-      const moderatorModel = await getUtilityModelId(apiKey.provider, model.id);
+      const moderatorModel = await getUtilityModelId(apiKey.provider, model.id, apiKey.oauth);
       result.moderatorModel = moderatorModel;
 
       const { next, reason } = await new AIService(

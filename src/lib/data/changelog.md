@@ -2,6 +2,8 @@
 
 ## 16 Dec 2026
 
+- **Fixed**: Subscription chats use the conversation’s model for titles, follow-ups and group moderation. A failed title request leaves the existing name in place and no longer interrupts saving or importing a conversation.
+
 - Under **Settings → Claude → Troubleshoot**, test a model with a short message or select **Check usage** to see reported limits and reset times, including the separate weekly allowance for OAuth apps when available. Claude subscription chats now use the beta Messages endpoint. If Anthropic rate limits a request without giving a retry time, Chat Lounge shows the request ID when available and skips the two automatic retries.
 
 - **New**: Connect a ChatGPT or Claude subscription under Settings and use the usual model picker. Chats and background tasks use the connected account first. Disconnect to return to a saved API key. The Claude connection is unofficial, and model availability depends on your plan.

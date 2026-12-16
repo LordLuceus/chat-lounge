@@ -64,6 +64,8 @@ import {
   Output,
   stepCountIs,
   streamText,
+  type LanguageModel,
+  type ModelMessage,
   type ToolSet,
   type UIDataTypes,
   type UIMessage,
@@ -160,7 +162,7 @@ class AIService {
   constructor(
     private provider: AIProvider,
     apiKey: string,
-    oauth = false
+    private readonly oauth = false
   ) {
     if (provider === "mistral") {
       this.client = createMistral({ apiKey });
@@ -386,11 +388,29 @@ class AIService {
     return result;
   }
 
+  // Use the same Responses transport as chat for ChatGPT grants. Awaiting
+  // text/output propagates failures. Suppress the SDK's default raw error log.
+  private get streamBackgroundTasks() {
+    return this.oauth && this.provider === AIProvider.OpenAI;
+  }
+
+  private async backgroundText(options: {
+    model: LanguageModel;
+    messages: ModelMessage[];
+    system?: string;
+    providerOptions?: Parameters<typeof generateText>[0]["providerOptions"];
+  }) {
+    if (this.streamBackgroundTasks) {
+      return streamText({ ...options, onError: () => {} }).text;
+    }
+    return (await generateText(options)).text;
+  }
+
   private async generateSummary(messages: UIMessage[], model: Model, system?: string) {
     const prompt =
       "Summarise this conversation. Keep it concise, but retain as much information as possible.";
 
-    const { text } = await generateText({
+    const text = await this.backgroundText({
       model: this.client(model.id),
       messages: await convertToModelMessages(
         [...messages.slice(0, -1), { role: "user", parts: [{ type: "text", text: prompt }] }],
@@ -607,7 +627,7 @@ class AIService {
 
     const titleGenerator = await getAgentByName(userId, "Title Generator");
 
-    const { text } = await generateText({
+    const text = await this.backgroundText({
       model: this.client(modelId),
       messages: [
         {
@@ -632,7 +652,7 @@ class AIService {
       .map(({ role, parts }) => `${role}: ${formatMessageContent(parts)}`)
       .join("\n");
 
-    const { text } = await generateText({
+    const text = await this.backgroundText({
       model: this.client(modelId),
       messages: [
         {
@@ -692,7 +712,7 @@ class AIService {
     const choices = nextSpeakerOptions(participants, options);
     if (choices.length > 0) {
       try {
-        const { output } = await generateText({
+        const request = {
           ...ask(true),
           output: Output.object({
             name: "next_speaker",
@@ -703,7 +723,10 @@ class AIService {
                 .describe("One short sentence, addressed to the user, on why this choice")
             })
           })
-        });
+        };
+        const output = this.streamBackgroundTasks
+          ? await streamText({ ...request, onError: () => {} }).output
+          : (await generateText(request)).output;
         return { next: output.next, reason: output.reason, structured: true };
       } catch (error) {
         if (error instanceof ClaudeRateLimitError) throw error;
@@ -714,7 +737,7 @@ class AIService {
       }
     }
 
-    const { text } = await generateText(ask(false));
+    const text = await this.backgroundText(ask(false));
     return { next: text, structured: false };
   }
 

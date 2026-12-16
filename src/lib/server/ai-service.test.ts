@@ -883,3 +883,66 @@ it("keeps the normal Messages endpoint and authentication for Anthropic API keys
     vi.unstubAllGlobals();
   }
 });
+
+it("collects a ChatGPT title through the streaming Responses API", async () => {
+  const { streamText: realStream } = await vi.importActual<typeof import("ai")>("ai");
+  mocks.streamText.mockImplementationOnce(realStream);
+  const item = { id: "msg_test", type: "message" };
+  const events = [
+    { type: "response.output_item.added", output_index: 0, item },
+    { type: "response.output_text.delta", item_id: item.id, delta: "Trip to " },
+    { type: "response.output_text.delta", item_id: item.id, delta: "Rome" },
+    { type: "response.output_item.done", output_index: 0, item }
+  ];
+  const fetchMock = vi.fn<(url: URL, init: RequestInit) => Promise<Response>>(
+    async () =>
+      new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(""), {
+        headers: { "Content-Type": "text/event-stream" }
+      })
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    const service = new AIService("openai" as never, "oauth-token", true);
+    const title = await service.generateConversationName(
+      [user("u", "user", "Plan my trip")],
+      "gpt-6.2-astra",
+      "user_1"
+    );
+    expect(title).toBe("Trip to Rome");
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe("https://api.openai.com/v1/responses");
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      model: "gpt-6.2-astra",
+      stream: true,
+      store: false
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("propagates a rejected streaming title request to the naming fallback", async () => {
+  const { streamText: realStream } = await vi.importActual<typeof import("ai")>("ai");
+  mocks.streamText.mockImplementationOnce(realStream);
+  vi.stubGlobal("fetch", async () =>
+    Response.json(
+      {
+        error: {
+          message: "model unavailable",
+          type: "invalid_request_error",
+          code: "model_not_found"
+        }
+      },
+      { status: 404 }
+    )
+  );
+  try {
+    const service = new AIService("openai" as never, "oauth-token", true);
+    await expect(
+      service.generateConversationName([user("u", "user", "hi")], "gpt-6.2-astra", "user_1")
+    ).rejects.toThrow();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

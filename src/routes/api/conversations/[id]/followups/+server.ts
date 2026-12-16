@@ -38,7 +38,7 @@ export const POST = (async ({ locals, params }) => {
   const aiService = new AIService(model.provider as AIProvider, apiKey.key, apiKey.oauth);
   const context = getConversationMessages(conversation);
 
-  const followupModelId = await getUtilityModelId(apiKey.provider, model.id);
+  const followupModelId = await getUtilityModelId(apiKey.provider, model.id, apiKey.oauth);
 
   const suggestions = await aiService.generateFollowUps(context, followupModelId);
 

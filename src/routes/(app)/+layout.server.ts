@@ -1,5 +1,6 @@
 import { ALL_PROVIDERS } from "$lib/helpers/api-key-utils";
 import { getApiKeyProviders } from "$lib/server/api-keys-service";
+import { subscriptionProviders } from "$lib/server/subscription-oauth";
 import { getUser } from "$lib/server/users-service";
 import { redirect } from "@sveltejs/kit";
 import type { LayoutServerLoad } from "./$types";
@@ -10,7 +11,11 @@ export const load = (async ({ locals }) => {
     return redirect(307, "/auth/sign-in");
   }
 
-  const [providers, user] = await Promise.all([getApiKeyProviders(userId), getUser(userId)]);
+  const [providers, user, subscriptions] = await Promise.all([
+    getApiKeyProviders(userId),
+    getUser(userId),
+    subscriptionProviders(userId)
+  ]);
   const availableProviders = new Set<string>(providers);
 
   const keys = ALL_PROVIDERS.reduce(
@@ -22,7 +27,12 @@ export const load = (async ({ locals }) => {
   );
 
   return {
-    keys,
+    keys: {
+      ...keys,
+      ...Object.fromEntries(subscriptions.map((provider) => [provider, true]))
+    } as Record<string, boolean>,
+    apiKeys: keys,
+    subscriptions,
     isAdmin: user?.isAdmin ?? false
   };
 }) satisfies LayoutServerLoad;

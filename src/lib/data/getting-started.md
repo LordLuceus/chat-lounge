@@ -2,9 +2,20 @@
 
 Welcome to ChatLounge! Dive into a seamless chatting experience with AI language models using both text and voice interactions. Follow this comprehensive guide to get started.
 
-## Step 1: Sign Up for API Keys
+## Step 1: Connect a subscription or add an API key
 
-To begin, you'll need API keys for the following AI services:
+In **Settings → Subscription accounts**, choose **Connect ChatGPT** or **Connect Claude** and open the sign-in link. Only start this process on a Chat Lounge server you trust. It stores encrypted credentials so it can make requests on your behalf.
+
+- **ChatGPT** redirects to a local address after approval. Even if that page fails to load, copy the full URL starting with `http://127.0.0.1:1455/auth/callback` from the address bar.
+- **Claude** displays an authorization code. Copy the full value, including the part after `#`. This unofficial flow uses the Claude Code public client. Anthropic may restrict this use or reject requests.
+
+Return to the same Settings tab, paste the result, and select **Finish connecting** within ten minutes. Never share that result with anyone. Choose an OpenAI or Anthropic model in your chat. A subscription may only cover some models. Titles, summaries, follow-ups and group moderation use the conversation’s model and count toward your subscription usage.
+
+If sign-in expires, choose **Reconnect**. **Disconnect** deletes the stored credentials and restores use of any saved key for that provider. Image generation still uses a separate API key and can incur charges.
+
+### API keys
+
+You can also use any of these services with an API key:
 
 - **OpenAI**: Powers GPT and O-series reasoning models for intelligent text conversations.
 - **Anthropic**: Provides access to Claude models for advanced AI conversations.

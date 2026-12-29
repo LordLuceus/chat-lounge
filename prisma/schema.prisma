@@ -50,6 +50,18 @@ model AgentUser {
   @@map("agentUser")
 }
 
+model Subscription {
+  id             String     @id @default(uuid()) @db.Char(36)
+  userId         String     @db.VarChar(100)
+  provider       AIProvider
+  encryptedLogin String?    @db.Text
+  encryptedGrant String?    @db.Text
+  user           User       @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([userId, provider])
+  @@map("subscription")
+}
+
 model ApiKey {
   id           String     @id @default(uuid()) @db.Char(36)
   userId       String     @db.VarChar(100)
@@ -268,6 +280,7 @@ model User {
   agents                 Agent[]
   agentUsers             AgentUser[]
   apiKeys                ApiKey[]
+  subscriptions          Subscription[]
   conversationUsers      ConversationUser[]
   folders                Folder[]
   mcpServers             McpServer[]

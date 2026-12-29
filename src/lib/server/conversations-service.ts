@@ -15,7 +15,7 @@ import {
 } from "$lib/helpers";
 import { getAgent } from "$lib/server/agents-service";
 import AIService from "$lib/server/ai-service";
-import { getApiKey } from "$lib/server/api-keys-service";
+import { getChatKey } from "$lib/server/api-keys-service";
 import { prisma } from "$lib/server/db";
 import { getModel } from "$lib/server/models-service";
 import { bulkDeleteFilesFromR2 } from "$lib/server/r2-storage";
@@ -354,9 +354,7 @@ export async function createConversation({
     );
   }
 
-  if (messages.length === 0) return getConversation(userId, conversation.id);
-  const title = await generateConversationName(messages, modelId, userId);
-  if (title) await updateConversation(conversation.id, { name: title });
+  if (messages.length) await nameConversation(conversation.id, userId, messages, modelId);
 
   return getConversation(userId, conversation.id);
 }
@@ -646,8 +644,8 @@ function createMessageMap(messages: DBMessage[]): Record<string, DBMessage> {
 }
 
 /**
- * Gives a conversation that was created empty its title, from its first
- * exchange. Failing to generate one leaves the name it has.
+ * Naming is optional. A provider failure must not fail the request after
+ * the conversation and its messages have already been saved.
  */
 export async function nameConversation(
   conversationId: string,
@@ -659,7 +657,12 @@ export async function nameConversation(
     const title = await generateConversationName(messages, modelId, userId);
     if (title) await updateConversation(conversationId, { name: title });
   } catch (error) {
-    console.error(`Failed to name conversation ${conversationId}:`, error);
+    // SDK errors can include the full prompt and provider response.
+    console.warn("Could not generate conversation title", {
+      conversationId,
+      modelId,
+      error: error instanceof Error ? error.name : "Unknown error"
+    });
   }
 }
 
@@ -674,13 +677,13 @@ async function generateConversationName(
 
   if (!model) return null;
 
-  const apiKey = await getApiKey(userId, model.provider as AIProvider);
+  const apiKey = await getChatKey(userId, model.provider as AIProvider);
 
   if (!apiKey) return null;
 
-  const modelIdToUse = await getUtilityModelId(apiKey.provider, model.id);
+  const modelIdToUse = await getUtilityModelId(apiKey.provider, model.id, apiKey.oauth);
 
-  const service = new AIService(apiKey.provider as AIProvider, apiKey.key);
+  const service = new AIService(apiKey.provider as AIProvider, apiKey.key, apiKey.oauth);
 
   return service.generateConversationName(messages, modelIdToUse, userId);
 }
@@ -713,8 +716,7 @@ export async function importChat(
       updateProgress(Math.round((messages.indexOf(message) / messages.length) * 100));
   }
 
-  const title = await generateConversationName(messages, modelId, userId);
-  if (title) await updateConversation(conversationId, { name: title });
+  await nameConversation(conversationId, userId, messages, modelId);
 
   if (updateProgress) updateProgress(100);
 

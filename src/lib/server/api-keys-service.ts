@@ -1,4 +1,5 @@
 import { decryptApiKey, encryptApiKey, isEncrypted } from "$lib/server/api-key-crypto";
+import { subscriptionProviders, subscriptionToken } from "./subscription-oauth";
 import { prisma } from "$lib/server/db";
 import { AIProvider } from "$lib/types/db";
 import type { ApiKey } from "@prisma/client";
@@ -94,4 +95,21 @@ function reveal(apiKey: ApiKey, key: string): DecryptedApiKey {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { encryptedKey, ...rest } = apiKey;
   return { ...rest, key };
+}
+
+export async function getChatProviders(userId: string) {
+  const [keys, subscriptions] = await Promise.all([
+    getApiKeyProviders(userId),
+    subscriptionProviders(userId)
+  ]);
+  return [...new Set([...keys, ...subscriptions])];
+}
+
+// A linked account takes precedence. Never silently bill a saved key on OAuth failure.
+export async function getChatKey(userId: string, provider: AIProvider) {
+  const subscription = (await subscriptionProviders(userId)).find((p) => p === provider);
+  if (subscription)
+    return { provider, key: await subscriptionToken(userId, subscription), oauth: true };
+  const apiKey = await getApiKey(userId, provider);
+  return apiKey && { provider, key: apiKey.key, oauth: false };
 }

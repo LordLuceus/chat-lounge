@@ -1,6 +1,6 @@
 import { getConversationMessages } from "$lib/helpers";
 import AIService from "$lib/server/ai-service";
-import { getApiKey } from "$lib/server/api-keys-service";
+import { getChatKey } from "$lib/server/api-keys-service";
 import { getConversation } from "$lib/server/conversations-service";
 import { getModel } from "$lib/server/models-service";
 import { getUtilityModelId } from "$lib/server/utility-models-service";
@@ -30,15 +30,15 @@ export const POST = (async ({ locals, params }) => {
     return error(404, "Model not found");
   }
 
-  const apiKey = await getApiKey(userId, model.provider as AIProvider);
+  const apiKey = await getChatKey(userId, model.provider as AIProvider);
   if (!apiKey) {
     return error(404, "API key not found");
   }
 
-  const aiService = new AIService(model.provider as AIProvider, apiKey.key);
+  const aiService = new AIService(model.provider as AIProvider, apiKey.key, apiKey.oauth);
   const context = getConversationMessages(conversation);
 
-  const followupModelId = await getUtilityModelId(apiKey.provider, model.id);
+  const followupModelId = await getUtilityModelId(apiKey.provider, model.id, apiKey.oauth);
 
   const suggestions = await aiService.generateFollowUps(context, followupModelId);
 

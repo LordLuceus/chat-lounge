@@ -1,3 +1,4 @@
+import { claudeSubscriptionClient } from "./claude-subscription";
 import corePrompt from "$lib/data/base_instructions.md?raw";
 import charPrompt from "$lib/data/character_prompt.txt?raw";
 import chessGuidelines from "$lib/data/chess_guidelines.md?raw";
@@ -55,11 +56,16 @@ import {
 } from "@openrouter/ai-sdk-provider";
 import type { Agent, Model } from "@prisma/client";
 import {
+  APICallError,
   convertToModelMessages,
+  wrapLanguageModel,
+  defaultSettingsMiddleware,
   generateText,
   Output,
   stepCountIs,
   streamText,
+  type LanguageModel,
+  type ModelMessage,
   type ToolSet,
   type UIDataTypes,
   type UIMessage,
@@ -97,8 +103,34 @@ export interface GroupTurn {
 
 const displayName = (username: string) => username.charAt(0).toUpperCase() + username.slice(1);
 
+class ClaudeRateLimitError extends Error {}
+
+// A subscription limit can last much longer than the SDK's default retry window.
+// Preserve provider-directed retries and errors other than an untimed 429.
+async function withClaudeLimitHandling<T>(call: () => PromiseLike<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    if (
+      !APICallError.isInstance(error) ||
+      error.statusCode !== 429 ||
+      error.responseHeaders?.["retry-after"] ||
+      error.responseHeaders?.["retry-after-ms"]
+    ) {
+      throw error;
+    }
+    const id = error.responseHeaders?.["request-id"];
+    const reference = id && /^req_[a-zA-Z0-9_-]+$/.test(id) ? ` Request ID: ${id}.` : "";
+    const detail = error.message && error.message !== "Error" ? ` ${error.message}` : "";
+    throw new ClaudeRateLimitError(
+      `Anthropic returned a rate limit for this request (HTTP 429).${detail} Open Settings → Claude → Troubleshoot to test this model and check OAuth limits.${reference}`
+    );
+  }
+}
+
 class AIService {
   private client:
+    | ((id: string) => ReturnType<typeof wrapLanguageModel>)
     | MistralProvider
     | OpenAIProvider
     | GoogleGenerativeAIProvider
@@ -129,16 +161,37 @@ class AIService {
 
   constructor(
     private provider: AIProvider,
-    private apiKey: string
+    apiKey: string,
+    private readonly oauth = false
   ) {
     if (provider === "mistral") {
       this.client = createMistral({ apiKey });
     } else if (provider === "openai") {
-      this.client = createOpenAI({ apiKey });
+      const openai = createOpenAI({ apiKey });
+      this.client = oauth
+        ? (id: string) =>
+            wrapLanguageModel({
+              model: openai.responses(id),
+              middleware: defaultSettingsMiddleware({
+                settings: { providerOptions: { openai: { store: false } } }
+              })
+            })
+        : openai;
     } else if (provider === "google") {
       this.client = createGoogleGenerativeAI({ apiKey });
     } else if (provider === "anthropic") {
-      this.client = createAnthropic({ apiKey });
+      const anthropic = oauth ? claudeSubscriptionClient(apiKey) : createAnthropic({ apiKey });
+      this.client = oauth
+        ? (id: string) =>
+            wrapLanguageModel({
+              model: anthropic(id),
+              middleware: {
+                specificationVersion: "v3",
+                wrapStream: ({ doStream }) => withClaudeLimitHandling(doStream),
+                wrapGenerate: ({ doGenerate }) => withClaudeLimitHandling(doGenerate)
+              }
+            })
+        : anthropic;
     } else if (provider === "xai") {
       this.client = createXai({ apiKey });
     } else if (provider === "openrouter") {
@@ -335,11 +388,29 @@ class AIService {
     return result;
   }
 
+  // Use the same Responses transport as chat for ChatGPT grants. Awaiting
+  // text/output propagates failures. Suppress the SDK's default raw error log.
+  private get streamBackgroundTasks() {
+    return this.oauth && this.provider === AIProvider.OpenAI;
+  }
+
+  private async backgroundText(options: {
+    model: LanguageModel;
+    messages: ModelMessage[];
+    system?: string;
+    providerOptions?: Parameters<typeof generateText>[0]["providerOptions"];
+  }) {
+    if (this.streamBackgroundTasks) {
+      return streamText({ ...options, onError: () => {} }).text;
+    }
+    return (await generateText(options)).text;
+  }
+
   private async generateSummary(messages: UIMessage[], model: Model, system?: string) {
     const prompt =
       "Summarise this conversation. Keep it concise, but retain as much information as possible.";
 
-    const { text } = await generateText({
+    const text = await this.backgroundText({
       model: this.client(model.id),
       messages: await convertToModelMessages(
         [...messages.slice(0, -1), { role: "user", parts: [{ type: "text", text: prompt }] }],
@@ -556,7 +627,7 @@ class AIService {
 
     const titleGenerator = await getAgentByName(userId, "Title Generator");
 
-    const { text } = await generateText({
+    const text = await this.backgroundText({
       model: this.client(modelId),
       messages: [
         {
@@ -581,7 +652,7 @@ class AIService {
       .map(({ role, parts }) => `${role}: ${formatMessageContent(parts)}`)
       .join("\n");
 
-    const { text } = await generateText({
+    const text = await this.backgroundText({
       model: this.client(modelId),
       messages: [
         {
@@ -641,7 +712,7 @@ class AIService {
     const choices = nextSpeakerOptions(participants, options);
     if (choices.length > 0) {
       try {
-        const { output } = await generateText({
+        const request = {
           ...ask(true),
           output: Output.object({
             name: "next_speaker",
@@ -652,9 +723,13 @@ class AIService {
                 .describe("One short sentence, addressed to the user, on why this choice")
             })
           })
-        });
+        };
+        const output = this.streamBackgroundTasks
+          ? await streamText({ ...request, onError: () => {} }).output
+          : (await generateText(request)).output;
         return { next: output.next, reason: output.reason, structured: true };
       } catch (error) {
+        if (error instanceof ClaudeRateLimitError) throw error;
         console.warn(
           `Structured next-speaker choice failed with ${modelId}; asking for plain text:`,
           error
@@ -662,7 +737,7 @@ class AIService {
       }
     }
 
-    const { text } = await generateText(ask(false));
+    const text = await this.backgroundText(ask(false));
     return { next: text, structured: false };
   }
 

@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   getAgent: vi.fn(),
   updateLastUsed: vi.fn(),
   getApiKeys: vi.fn(),
+  subscriptionProviders: vi.fn(async (): Promise<string[]> => []),
+  subscriptionToken: vi.fn(async () => "subscription-token"),
   getEnabledMcpServers: vi.fn(),
   getConversation: vi.fn(),
   updateConversation: vi.fn(),
@@ -26,6 +28,10 @@ vi.mock("$lib/server/ai-service", () => ({
 vi.mock("$lib/server/agents-service", () => ({
   getAgent: mocks.getAgent,
   updateLastUsed: mocks.updateLastUsed
+}));
+vi.mock("$lib/server/subscription-oauth", () => ({
+  subscriptionProviders: mocks.subscriptionProviders,
+  subscriptionToken: mocks.subscriptionToken
 }));
 vi.mock("$lib/server/api-keys-service", () => ({ getApiKeys: mocks.getApiKeys }));
 vi.mock("$lib/server/conversations-service", () => ({
@@ -356,4 +362,21 @@ describe("POST /api/chat", () => {
       expect(call[11]).toMatchObject({ newMessageParts: [video] });
     });
   });
+});
+
+it("streams subscription chat with the existing model, without passing OAuth to image generation", async () => {
+  mocks.getApiKeys.mockResolvedValueOnce([]);
+  mocks.subscriptionProviders.mockResolvedValueOnce(["openai"]);
+  expect(await (await post({ thinking: true })).text()).toBe("stream");
+  expect(mocks.subscriptionToken).toHaveBeenCalledWith("user_1", "openai");
+  const args = mocks.run.mock.calls[0];
+  expect(args[1]).toBe(MODEL);
+  expect(args[7]).toBe(true);
+  expect(args[9]).toBeUndefined();
+});
+it("does not fall back to a billable key on refresh failure", async () => {
+  mocks.subscriptionProviders.mockResolvedValueOnce(["openai"]);
+  mocks.subscriptionToken.mockRejectedValueOnce(new Error("expired"));
+  await expect(post({})).rejects.toMatchObject({ status: 401 });
+  expect(mocks.run).not.toHaveBeenCalled();
 });

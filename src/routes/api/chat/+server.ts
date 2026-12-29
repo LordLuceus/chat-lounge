@@ -1,5 +1,6 @@
 import { getAgent, updateLastUsed } from "$lib/server/agents-service";
 import AIService, { type GroupTurn } from "$lib/server/ai-service";
+import { subscriptionProviders, subscriptionToken } from "$lib/server/subscription-oauth";
 import { getApiKeys } from "$lib/server/api-keys-service";
 import { getConversation, updateConversation } from "$lib/server/conversations-service";
 import { isEmptyAssistantMessage } from "$lib/helpers/group-chat";
@@ -94,9 +95,13 @@ export const POST = (async ({ locals, request }) => {
     return error(404, { message: "Model not found" });
   }
 
-  const apiKeys = await getApiKeys(user.id);
+  const [apiKeys, subscriptions] = await Promise.all([
+    getApiKeys(user.id),
+    subscriptionProviders(user.id)
+  ]);
+  const available = new Set<string>([...apiKeys.map((k) => k.provider), ...subscriptions]);
 
-  if (!apiKeys.some((key) => key.provider === requestedModel.provider)) {
+  if (!available.has(requestedModel.provider)) {
     return error(404, { message: "API key not found" });
   }
 
@@ -141,7 +146,7 @@ export const POST = (async ({ locals, request }) => {
   let model = requestedModel;
   if (group && agent?.preferredModelId && agent.preferredModelId !== requestedModel.id) {
     const preferred = await getModel(agent.preferredModelId).catch(() => null);
-    if (preferred && apiKeys.some((key) => key.provider === preferred.provider)) {
+    if (preferred && available.has(preferred.provider)) {
       model = preferred;
     }
   }
@@ -156,7 +161,12 @@ export const POST = (async ({ locals, request }) => {
         ? (thinkingPreferred ?? requestedThinking ?? false)
         : false;
 
-  const apiKey = apiKeys.find((key) => key.provider === model.provider)!;
+  const subscription = subscriptions.find((p) => p === model.provider);
+  const apiKey = subscription
+    ? await subscriptionToken(user.id, subscription).catch(() =>
+        error(401, "Reconnect your subscription in Settings")
+      )
+    : apiKeys.find((key) => key.provider === model.provider)!.key;
 
   // Video parts only go to models that accept them, and YouTube links only to
   // Google, whose API reads them directly (other SDKs would try to download
@@ -213,7 +223,7 @@ export const POST = (async ({ locals, request }) => {
   // Tools from the MCP servers the user connected, for models that can call tools.
   const mcpServers = model.supportsTools ? await getEnabledMcpServers(userId) : [];
 
-  const aiService = new AIService(model.provider as AIProvider, apiKey.key);
+  const aiService = new AIService(model.provider as AIProvider, apiKey, !!subscription);
 
   return aiService.run(
     processedMessages,

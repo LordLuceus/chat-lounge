@@ -15,8 +15,11 @@ export function isUtilityModelProvider(value: unknown): value is AIProvider {
  */
 export async function getUtilityModelId(
   provider: AIProvider,
-  originalModelId: string
+  originalModelId: string,
+  oauth = false
 ): Promise<string> {
+  // The provider-wide utility model may require API access outside the user's plan.
+  if (oauth) return originalModelId;
   const override = await prisma.utilityModel.findUnique({ where: { provider } });
   return override?.modelId ?? setModel({ provider }, originalModelId);
 }

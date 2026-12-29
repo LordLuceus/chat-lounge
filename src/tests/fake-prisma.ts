@@ -90,6 +90,7 @@ const DEFAULTS: Record<string, Row> = {
   },
   agentUser: { lastUsedAt: null, isOwner: false },
   apiKey: {},
+  subscription: { encryptedGrant: null, encryptedLogin: null },
   mcpServer: { transport: "http", encryptedHeaders: null, enabled: true }
 };
 
@@ -125,6 +126,7 @@ export function createFakePrisma(options: FakePrismaOptions = {}) {
     if (!where) return true;
     return Object.entries(where).every(([key, expected]) => {
       if (expected === undefined) return true;
+      if (key === "userId_provider") return matches(table, row, expected as Row);
       if (key === "OR") return (expected as Row[]).some((w) => matches(table, row, w));
       if (key === "AND") return (expected as Row[]).every((w) => matches(table, row, w));
       if (key === "NOT") return !matches(table, row, expected as Row);
